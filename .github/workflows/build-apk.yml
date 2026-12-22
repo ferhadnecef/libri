@@ -1515,10 +1515,20 @@ jobs:
                                   "(function(){var s=document.createElement('style');s.textContent='.wrap{width:100%!important}.hit{outline:2px solid var(--ac)!important;outline-offset:3px!important;background:var(--ac-soft)!important;color:var(--fg)!important;border-radius:10px!important;padding:4px 8px!important}';document.head.appendChild(s);if(!window.__libriW){window.__libriW=1;var oa=window.apply;if(typeof oa==='function'){window.apply=function(){oa();if(window.S){var w=+S.wd;document.documentElement.style.setProperty('--wd',w>=980?'100%':(w<=560?'min(520px,78%)':'min(740px,92%)'))}};window.apply()}}$jumpJs})()"
                               ) {
                                   if (web.visibility == View.VISIBLE) {
+                                      val ease = android.view.animation.PathInterpolator(0.2f, 0f, 0f, 1f)
+                                      scrollPanel.animate().cancel()
+                                      scrollPanel.animate().alpha(0.6f).scaleX(0.97f).scaleY(0.97f)
+                                          .setDuration(240L).setInterpolator(ease).withLayer().start()
                                       web.animate().cancel()
-                                      web.animate().alpha(1f).setDuration(180L).withEndAction {
-                                          if (web.alpha > 0.9f) scrollPanel.visibility = View.GONE
-                                      }.start()
+                                      web.animate().alpha(1f).scaleX(1f).scaleY(1f).translationY(0f)
+                                          .setDuration(260L).setInterpolator(ease).withLayer().withEndAction {
+                                              if (web.alpha > 0.9f) {
+                                                  scrollPanel.visibility = View.GONE
+                                                  scrollPanel.alpha = 1f
+                                                  scrollPanel.scaleX = 1f
+                                                  scrollPanel.scaleY = 1f
+                                              }
+                                          }.start()
                                   }
                               }
                           }
@@ -1743,19 +1753,30 @@ jobs:
               }
 
               private fun closeReader() {
+                  val ease = android.view.animation.PathInterpolator(0.2f, 0f, 0f, 1f)
                   scrollPanel.visibility = View.VISIBLE
+                  scrollPanel.alpha = 0.6f
+                  scrollPanel.scaleX = 0.97f
+                  scrollPanel.scaleY = 0.97f
+                  scrollPanel.animate().cancel()
+                  scrollPanel.animate().alpha(1f).scaleX(1f).scaleY(1f)
+                      .setDuration(220L).setInterpolator(ease).withLayer().start()
                   val dark = isDarkMode()
                   applyBars(if (dark) Color.parseColor("#000000") else Color.parseColor("#FBFAF7"), !dark)
                   refresh()
                   web.animate().cancel()
-                  web.animate().alpha(0f).setDuration(140L).withEndAction {
-                      web.visibility = View.GONE
-                      web.loadUrl("about:blank")
-                      if (reopenSearchOnClose && lastSearchHits.isNotEmpty()) {
-                          reopenSearchOnClose = false
-                          showSearchResultsDialog()
-                      }
-                  }.start()
+                  web.animate().alpha(0f).scaleX(0.96f).scaleY(0.96f).translationY(dp(20).toFloat())
+                      .setDuration(200L).setInterpolator(ease).withLayer().withEndAction {
+                          web.visibility = View.GONE
+                          web.scaleX = 1f
+                          web.scaleY = 1f
+                          web.translationY = 0f
+                          web.loadUrl("about:blank")
+                          if (reopenSearchOnClose && lastSearchHits.isNotEmpty()) {
+                              reopenSearchOnClose = false
+                              showSearchResultsDialog()
+                          }
+                      }.start()
               }
 
               override fun onBackPressed() {
@@ -1873,7 +1894,22 @@ jobs:
                       .sortedWith(compareByDescending<File> { it.name in pinned }.thenByDescending { it.lastModified() })
                   val existingNames = fs.map { it.name }.toSet()
                   selectedFiles.retainAll(existingNames)
-                  selectionBar.visibility = if (selectedFiles.isEmpty()) View.GONE else View.VISIBLE
+                  if (selectedFiles.isEmpty()) {
+                      if (selectionBar.visibility == View.VISIBLE) {
+                          selectionBar.animate().cancel()
+                          selectionBar.animate().alpha(0f).translationY(dp(18).toFloat()).setDuration(160L)
+                              .withEndAction { selectionBar.visibility = View.GONE }.start()
+                      }
+                  } else {
+                      if (selectionBar.visibility != View.VISIBLE) {
+                          selectionBar.alpha = 0f
+                          selectionBar.translationY = dp(18).toFloat()
+                          selectionBar.visibility = View.VISIBLE
+                      }
+                      selectionBar.animate().cancel()
+                      selectionBar.animate().alpha(1f).translationY(0f).setDuration(200L)
+                          .setInterpolator(android.view.animation.PathInterpolator(0.2f, 0f, 0f, 1f)).start()
+                  }
                   btnSelRename.visibility = if (selectedFiles.size == 1) View.VISIBLE else View.GONE
                   btnSelRedl.visibility = if (selectedFiles.size == 1) View.VISIBLE else View.GONE
 
@@ -2495,6 +2531,9 @@ jobs:
                   pendingOpenQuery = query
                   web.animate().cancel()
                   web.alpha = 0f
+                  web.scaleX = 0.96f
+                  web.scaleY = 0.96f
+                  web.translationY = dp(24).toFloat()
                   web.visibility = View.VISIBLE
                   Thread {
                       upgradeBookShellIfNeeded(f)
@@ -3069,7 +3108,7 @@ jobs:
           body{margin:0;background:var(--bg);color:var(--fg);font-size:var(--fs);line-height:var(--lh);
             font-family:var(--ff);padding-bottom:76px}
           .appbar{position:sticky;top:0;z-index:30;display:flex;align-items:center;gap:6px;padding:10px 10px;
-            background:rgba(12,18,15,.88);border-bottom:1px solid var(--line);transition:transform .24s ease}
+            background:rgba(12,18,15,.88);border-bottom:1px solid var(--line);transition:transform .28s cubic-bezier(0.2,0,0,1);will-change:transform}
           html[data-theme="light"] .appbar{background:rgba(251,250,247,.92)}
           html[data-theme="glass"] .appbar{background:rgba(12,16,14,.74);backdrop-filter:blur(28px);-webkit-backdrop-filter:blur(28px)}
           .appbar.hide{transform:translateY(-110%)}
@@ -3109,10 +3148,13 @@ jobs:
           .grp>summary::-webkit-details-marker{display:none}
           .ep{margin:.3em 0;padding:0 12px;font-size:.86em;text-align:var(--align);color:var(--mut)}
           .hit{outline:2px solid var(--ac);outline-offset:3px;background:var(--ac-soft);color:var(--fg);border-radius:10px;padding:4px 8px}
-          .drawer-bg{position:fixed;inset:0;z-index:50;background:rgba(0,0,0,.45);display:none;justify-content:flex-end}
-          .drawer-bg.open{display:flex}
+          .drawer-bg{position:fixed;inset:0;z-index:50;background:rgba(0,0,0,.45);display:flex;justify-content:flex-end;
+            opacity:0;visibility:hidden;pointer-events:none;transition:opacity .24s cubic-bezier(0.2,0,0,1),visibility .24s}
+          .drawer-bg.open{opacity:1;visibility:visible;pointer-events:auto}
           .drawer{width:min(360px,88vw);height:100%;background:var(--card);border-inline-start:1px solid var(--line);
-            padding:18px 16px 28px;overflow-y:auto;font-family:system-ui,sans-serif}
+            padding:18px 16px 28px;overflow-y:auto;font-family:system-ui,sans-serif;
+            transform:translateX(-28px);transition:transform .28s cubic-bezier(0.2,0,0,1);will-change:transform}
+          .drawer-bg.open .drawer{transform:translateX(0)}
           html[data-theme="glass"] .drawer{background:rgba(18,22,20,.88);backdrop-filter:blur(30px);-webkit-backdrop-filter:blur(30px)}
           .dr-hd{display:flex;align-items:center;justify-content:space-between;margin-bottom:14px;gap:8px}
           .dr-hd h3{margin:0;font-size:17px;font-weight:700;color:var(--fg)}
@@ -3144,9 +3186,10 @@ jobs:
           .list-item .li-main{flex:1;cursor:pointer}
           .list-item .li-t{font-size:14px;font-weight:700;color:var(--fg)}
           .list-item .li-s{font-size:11px;color:var(--mut);margin-top:2px}
-          .sel-bar{position:fixed;left:50%;bottom:16px;transform:translateX(-50%);z-index:80;display:none;gap:6px;padding:6px;
-            border-radius:99px;background:var(--card);border:1px solid var(--ac);box-shadow:0 10px 28px rgba(0,0,0,.5)}
-          .sel-bar.show{display:flex}
+          .sel-bar{position:fixed;left:50%;bottom:16px;transform:translate(-50%,14px) scale(0.96);z-index:80;display:flex;gap:6px;padding:6px;
+            border-radius:99px;background:var(--card);border:1px solid var(--ac);box-shadow:0 10px 28px rgba(0,0,0,.5);
+            opacity:0;visibility:hidden;pointer-events:none;transition:opacity .2s cubic-bezier(0.2,0,0,1),transform .22s cubic-bezier(0.2,0,0,1),visibility .2s;will-change:transform,opacity}
+          .sel-bar.show{opacity:1;visibility:visible;pointer-events:auto;transform:translate(-50%,0) scale(1)}
           .sel-bar button{border:0;background:var(--sur);color:var(--fg);padding:8px 12px;border-radius:99px;font-size:12px;font-weight:700;cursor:pointer;white-space:nowrap}
           .sel-bar button.pr{background:var(--ac);color:#042016}
           #toast{position:fixed;left:50%;bottom:66px;transform:translateX(-50%);z-index:90;background:var(--pill-on);color:#fff;
