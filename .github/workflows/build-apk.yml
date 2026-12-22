@@ -2076,7 +2076,7 @@ jobs:
                   }
                   if (wasRunning || jobs.size > 1) {
                       val qCount = (DownloadService.queuedCount()).coerceAtLeast(if (wasRunning) jobs.size else jobs.size - 1)
-                      Toast.makeText(this, L.addedToQueue(qCount), Toast.LENGTH_SHORT).show()
+                      android.widget.Toast.makeText(this, L.addedToQueue(qCount), android.widget.Toast.LENGTH_SHORT).show()
                   }
               }
 
