@@ -3175,7 +3175,7 @@ jobs:
           </div>
 
           <div class="sel-bar" id="selBar">
-            <button class="pr" id="copyMasdar">نسخ مع المصدر</button>
+            <button id="copyMasdar">نسخ مع المصدر</button>
             <button id="hlToggle">تظليل</button>
             <button id="shareMasdar">مشاركة</button>
             <button id="shareLink">مشاركة مع الرابط</button>
