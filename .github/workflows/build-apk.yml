@@ -209,6 +209,7 @@ jobs:
               val yes get() = t("Да", "Bəli", "نعم")
               val no get() = t("Нет", "Xeyr", "لا")
               val kb get() = t("КБ", "KB", "ك.ب")
+              val mb get() = t("МБ", "MB", "م.ب")
               val appendMode get() = t("Добавить в существующий файл", "Mövcud fayla əlavə et", "إضافة إلى ملف موجود")
               val pickTargetFile get() = t("Выберите файл для добавления", "Əlavə etmək üçün fayl seçin", "اختر ملفاً للإضافة إليه")
               val noFilesToAppend get() = t("Нет сохранённых файлов для добавления", "Əlavə etmək üçün fayl yoxdur", "لا توجد ملفات محفوظة للإضافة إليها")
@@ -1328,6 +1329,8 @@ jobs:
 
                   val btnRow = LinearLayout(this).apply {
                       orientation = LinearLayout.HORIZONTAL
+                      isBaselineAligned = false
+                      gravity = Gravity.CENTER_VERTICAL
                       setPadding(0, dp(8), 0, dp(8))
                   }
                   btnDownload = Button(this).apply {
@@ -1335,6 +1338,10 @@ jobs:
                       isAllCaps = false
                       setTextColor(Color.parseColor("#042016"))
                       textSize = fs
+                      minHeight = 0
+                      minimumHeight = 0
+                      stateListAnimator = null
+                      setPadding(dp(16), 0, dp(16), 0)
                       background = pillBg(emerald, 24)
                       layoutParams = LinearLayout.LayoutParams(0, dp(48), 1f)
                   }
@@ -1343,6 +1350,10 @@ jobs:
                       isAllCaps = false
                       textSize = 16f
                       setTextColor(fgCol)
+                      minHeight = 0
+                      minimumHeight = 0
+                      stateListAnimator = null
+                      setPadding(0, 0, 0, 0)
                       background = pillBg(surCol, 24, lineCol)
                       layoutParams = LinearLayout.LayoutParams(dp(48), dp(48)).apply { marginStart = dp(8) }
                   }
@@ -1350,6 +1361,10 @@ jobs:
                       text = L.cancel
                       isAllCaps = false
                       setTextColor(fgCol)
+                      minHeight = 0
+                      minimumHeight = 0
+                      stateListAnimator = null
+                      setPadding(dp(16), 0, dp(16), 0)
                       background = pillBg(surCol, 24, lineCol)
                       visibility = View.GONE
                       layoutParams = LinearLayout.LayoutParams(
@@ -1892,7 +1907,7 @@ jobs:
                           setTextColor(fgCol)
                       }
                       val sizeTv = TextView(this).apply {
-                          text = "$bookIds · ${f.length() / 1024} ${L.kb}"
+                          text = "$bookIds · ${formatSize(f.length())}"
                           textSize = 11.5f
                           setSingleLine(true)
                           ellipsize = TextUtils.TruncateAt.END
@@ -1901,6 +1916,16 @@ jobs:
                       row.addView(titleTv)
                       row.addView(sizeTv)
                       list.addView(row)
+                  }
+              }
+
+              private fun formatSize(bytes: Long): String {
+                  val kb = bytes / 1024L
+                  return if (kb >= 1024L) {
+                      val mb = bytes / (1024.0 * 1024.0)
+                      "${String.format(java.util.Locale.US, "%.1f", mb).replace('.', ',')} ${L.mb}"
+                  } else {
+                      "$kb ${L.kb}"
                   }
               }
 
@@ -2965,7 +2990,7 @@ jobs:
             --line:#dcd8cc;--sur:#f2efe7;--card:#ffffff;--pill-on:#111827;--hl:#fde68a;--hl-bg:rgba(253,224,71,.42);
           }
           html[data-theme="dark"],html[data-theme="amoled"],html[data-theme="glass"]{color-scheme:dark;--hl-bg:rgba(250,204,21,.26)}
-          .hl-mark{background:var(--hl-bg);color:inherit;border-radius:4px;padding:0 2px}
+          .hl-mark{background:var(--hl-bg);color:inherit;border-radius:999px;padding:3px 12px;box-decoration-break:clone;-webkit-box-decoration-break:clone}
           html[data-theme="dark"]{
             --bg:#0d1210;--fg:#e6ece9;--mut:#8ea398;--ac:#34d399;--ac-soft:rgba(52,211,153,.14);
             --line:#1f2c26;--sur:#141d19;--card:#101714;--pill-on:#060908;--hl:#4a3c10;
@@ -3450,7 +3475,7 @@ jobs:
             var raw=plain.slice(from,to);
             var ms=s-from, me=e-from;
             function escH(x){return x.replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;')}
-            return pre+escH(raw.slice(0,ms))+'<mark style="background:var(--ac-soft);color:var(--ac);font-weight:700;padding:0 4px;border-radius:5px">'+escH(raw.slice(ms,me))+'</mark>'+escH(raw.slice(me))+post;
+            return pre+escH(raw.slice(0,ms))+'<mark style="background:var(--ac-soft);color:var(--ac);font-weight:700;padding:2px 10px;border-radius:999px;box-decoration-break:clone;-webkit-box-decoration-break:clone">'+escH(raw.slice(ms,me))+'</mark>'+escH(raw.slice(me))+post;
           }
           function jumpToSearchHit(i){
             var list=isMultiVol?ALL_H:H;
