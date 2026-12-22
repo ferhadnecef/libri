@@ -1994,10 +1994,51 @@ jobs:
                               c.drawLine(l + w * 0.42f, t + h * 0.42f, l + w * 0.42f, t + h * 0.70f, p)
                               c.drawLine(l + w * 0.58f, t + h * 0.42f, l + w * 0.58f, t + h * 0.70f, p)
                           }
-                          else -> {
+                          4 -> {
                               c.drawArc(l + w * 0.16f, t + h * 0.16f, l + w * 0.84f, t + h * 0.84f, -40f, 285f, false, p)
                               c.drawLine(l + w * 0.74f, t + h * 0.14f, l + w * 0.78f, t + h * 0.34f, p)
                               c.drawLine(l + w * 0.58f, t + h * 0.32f, l + w * 0.78f, t + h * 0.34f, p)
+                          }
+                          5 -> {
+                              c.drawCircle(l + w * 0.5f, t + h * 0.5f, w * 0.34f, p)
+                              val fillP = Paint(p).apply { style = Paint.Style.FILL }
+                              c.drawArc(l + w * 0.16f, t + h * 0.16f, l + w * 0.84f, t + h * 0.84f, 90f, 180f, true, fillP)
+                          }
+                          6 -> {
+                              val moon = Path().apply {
+                                  moveTo(l + w * 0.62f, t + h * 0.16f)
+                                  cubicTo(l + w * 0.36f, t + h * 0.18f, l + w * 0.22f, t + h * 0.42f, l + w * 0.28f, t + h * 0.64f)
+                                  cubicTo(l + w * 0.35f, t + h * 0.84f, l + w * 0.62f, t + h * 0.90f, l + w * 0.80f, t + h * 0.74f)
+                                  cubicTo(l + w * 0.60f, t + h * 0.78f, l + w * 0.46f, t + h * 0.62f, l + w * 0.48f, t + h * 0.42f)
+                                  cubicTo(l + w * 0.50f, t + h * 0.30f, l + w * 0.55f, t + h * 0.22f, l + w * 0.62f, t + h * 0.16f)
+                                  close()
+                              }
+                              c.drawPath(moon, p)
+                          }
+                          7 -> {
+                              val sp = Path().apply {
+                                  moveTo(l + w * 0.50f, t + h * 0.12f)
+                                  quadTo(l + w * 0.52f, t + h * 0.48f, l + w * 0.88f, t + h * 0.50f)
+                                  quadTo(l + w * 0.52f, t + h * 0.52f, l + w * 0.50f, t + h * 0.88f)
+                                  quadTo(l + w * 0.48f, t + h * 0.52f, l + w * 0.12f, t + h * 0.50f)
+                                  quadTo(l + w * 0.48f, t + h * 0.48f, l + w * 0.50f, t + h * 0.12f)
+                                  close()
+                              }
+                              c.drawPath(sp, p)
+                              c.drawLine(l + w * 0.78f, t + h * 0.14f, l + w * 0.78f, t + h * 0.28f, p)
+                              c.drawLine(l + w * 0.71f, t + h * 0.21f, l + w * 0.85f, t + h * 0.21f, p)
+                          }
+                          else -> {
+                              c.drawLine(l + w * 0.5f, t + h * 0.14f, l + w * 0.5f, t + h * 0.66f, p)
+                              c.drawLine(l + w * 0.30f, t + h * 0.46f, l + w * 0.5f, t + h * 0.66f, p)
+                              c.drawLine(l + w * 0.70f, t + h * 0.46f, l + w * 0.5f, t + h * 0.66f, p)
+                              val tray = Path().apply {
+                                  moveTo(l + w * 0.16f, t + h * 0.56f)
+                                  lineTo(l + w * 0.16f, t + h * 0.84f)
+                                  lineTo(l + w * 0.84f, t + h * 0.84f)
+                                  lineTo(l + w * 0.84f, t + h * 0.56f)
+                              }
+                              c.drawPath(tray, p)
                           }
                       }
                   }
@@ -2569,23 +2610,27 @@ jobs:
                       setPadding(0, 0, 0, dp(6))
                   })
                   val thRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
-                  val thBtns = mutableMapOf<String, Button>()
+                  val thSpecs = listOf(Triple("auto", 5, L.thAuto), Triple("amoled", 6, L.thAmoled), Triple("glass", 7, L.thGlass))
+                  val thBtns = mutableMapOf<String, Pair<Int, ImageButton>>()
                   fun refreshTh() {
-                      for ((k, btn) in thBtns) {
+                      for ((k, pair) in thBtns) {
+                          val (kind, btn) = pair
                           val act = k == curTheme
                           btn.background = pillBg(if (act) emerald else surCol, 20, if (act) 0 else lineCol)
-                          btn.setTextColor(if (act) Color.parseColor("#042016") else fgCol)
+                          btn.setImageDrawable(makeBarIcon(kind, if (act) Color.parseColor("#042016") else fgCol))
                       }
                   }
-                  for ((k, lbl) in listOf("auto" to L.thAuto, "amoled" to L.thAmoled, "glass" to L.thGlass)) {
-                      val b = Button(this).apply {
-                          text = lbl
-                          isAllCaps = false
-                          textSize = 13f
-                          layoutParams = LinearLayout.LayoutParams(0, dp(40), 1f).apply { marginEnd = dp(6) }
+                  for ((idx, spec) in thSpecs.withIndex()) {
+                      val (k, kind, lbl) = spec
+                      val b = ImageButton(this).apply {
+                          contentDescription = lbl
+                          scaleType = ImageView.ScaleType.CENTER
+                          layoutParams = LinearLayout.LayoutParams(0, dp(40), 1f).apply {
+                              if (idx < thSpecs.lastIndex) marginEnd = dp(6)
+                          }
                           setOnClickListener { curTheme = k; refreshTh() }
                       }
-                      thBtns[k] = b
+                      thBtns[k] = kind to b
                       thRow.addView(b)
                   }
                   refreshTh()
@@ -2602,7 +2647,7 @@ jobs:
                       gravity = Gravity.CENTER_VERTICAL
                   }
                   val fsVal = TextView(this).apply {
-                      text = "${curFs}sp"
+                      text = "$curFs"
                       textSize = 15f
                       gravity = Gravity.CENTER
                       setTextColor(fgCol)
@@ -2614,7 +2659,7 @@ jobs:
                       setTextColor(fgCol)
                       background = pillBg(surCol, 20, lineCol)
                       layoutParams = LinearLayout.LayoutParams(dp(56), dp(40))
-                      setOnClickListener { curFs = (curFs - 1).coerceAtLeast(12); fsVal.text = "${curFs}sp" }
+                      setOnClickListener { curFs = (curFs - 1).coerceAtLeast(12); fsVal.text = "$curFs" }
                   }
                   val bPlus = Button(this).apply {
                       text = "A+"
@@ -2622,7 +2667,7 @@ jobs:
                       setTextColor(fgCol)
                       background = pillBg(surCol, 20, lineCol)
                       layoutParams = LinearLayout.LayoutParams(dp(56), dp(40))
-                      setOnClickListener { curFs = (curFs + 1).coerceAtMost(22); fsVal.text = "${curFs}sp" }
+                      setOnClickListener { curFs = (curFs + 1).coerceAtMost(22); fsVal.text = "$curFs" }
                   }
                   fsRow.addView(bMinus)
                   fsRow.addView(fsVal)
@@ -2637,11 +2682,10 @@ jobs:
                   })
                   val bkRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
                   lateinit var dlgRef: AlertDialog
-                  val bExport = Button(this).apply {
-                      text = L.backupExport
-                      isAllCaps = false
-                      textSize = 13f
-                      setTextColor(Color.parseColor("#042016"))
+                  val bExport = ImageButton(this).apply {
+                      contentDescription = L.backupExport
+                      scaleType = ImageView.ScaleType.CENTER
+                      setImageDrawable(makeBarIcon(0, Color.parseColor("#042016")))
                       background = pillBg(emerald, 20)
                       layoutParams = LinearLayout.LayoutParams(0, dp(40), 1f).apply { marginEnd = dp(8) }
                       setOnClickListener {
@@ -2649,11 +2693,10 @@ jobs:
                           exportBackupZip()
                       }
                   }
-                  val bRestore = Button(this).apply {
-                      text = L.backupRestore
-                      isAllCaps = false
-                      textSize = 13f
-                      setTextColor(fgCol)
+                  val bRestore = ImageButton(this).apply {
+                      contentDescription = L.backupRestore
+                      scaleType = ImageView.ScaleType.CENTER
+                      setImageDrawable(makeBarIcon(9, fgCol))
                       background = pillBg(surCol, 20, lineCol)
                       layoutParams = LinearLayout.LayoutParams(0, dp(40), 1f)
                       setOnClickListener {
