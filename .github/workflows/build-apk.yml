@@ -231,10 +231,11 @@ jobs:
                   }
 
                   input = EditText(this).apply {
-                      hint = "https://ablibrary.net/books/9631 или 9631"
+                      hint = "Ссылка, ID, список (5176, 5177) или диапазон (5176-5198)"
                       setHintTextColor(mutCol)
                       setTextColor(fgCol)
-                      setSingleLine(true)
+                      minLines = 2
+                      maxLines = 4
                       setPadding(dp(16), dp(12), dp(16), dp(12))
                       background = pillBg(surCol, 18, lineCol)
                   }
@@ -450,15 +451,38 @@ jobs:
                   web.loadUrl("file://" + f.absolutePath)
               }
 
-              private fun bookId(s: String): Int? {
-                  val m = Regex("/books/(\\d+)").find(s) ?: Regex("\\b(\\d{2,7})\\b").find(s)
-                  return m?.groupValues?.get(1)?.toIntOrNull()
+              private fun parseBookIds(s: String): List<Int> {
+                  val result = linkedSetOf<Int>()
+                  for (token in s.split(Regex("[\\s,;]+"))) {
+                      val t = token.trim()
+                      if (t.isEmpty()) continue
+                      val urlMatch = Regex("/books/(\\d+)").find(t)
+                      if (urlMatch != null) {
+                          urlMatch.groupValues[1].toIntOrNull()?.let { result.add(it) }
+                          continue
+                      }
+                      val rangeMatch = Regex("^(\\d{2,7})-(\\d{2,7})$").find(t)
+                      if (rangeMatch != null) {
+                          val a = rangeMatch.groupValues[1].toIntOrNull()
+                          val b = rangeMatch.groupValues[2].toIntOrNull()
+                          if (a != null && b != null) {
+                              val lo = minOf(a, b)
+                              val hi = minOf(maxOf(a, b), lo + 49)
+                              for (id in lo..hi) result.add(id)
+                              continue
+                          }
+                      }
+                      Regex("\\b(\\d{2,7})\\b").find(t)?.groupValues?.get(1)?.toIntOrNull()?.let {
+                          result.add(it)
+                      }
+                  }
+                  return result.toList()
               }
 
               private fun go() {
-                  val id = bookId(input.text.toString())
-                  if (id == null) {
-                      status.text = "Не понял ссылку или номер книги"
+                  val ids = parseBookIds(input.text.toString())
+                  if (ids.isEmpty()) {
+                      status.text = "Не понял ссылку, номер или диапазон"
                       return
                   }
                   cancelFlag.set(false)
@@ -467,29 +491,43 @@ jobs:
                   btnCancel.visibility = View.VISIBLE
                   progress.progress = 0
                   progress.visibility = View.VISIBLE
-                  status.text = "Получаю оглавление книги $id…"
+                  status.text = if (ids.size == 1) {
+                      "Получаю оглавление книги ${ids[0]}…"
+                  } else {
+                      "Очередь из ${ids.size} книг…"
+                  }
                   Thread {
+                      var lastSaved: File? = null
+                      var doneCount = 0
                       try {
-                          val html = buildBook(id)
-                          if (cancelFlag.get()) {
-                              runOnUiThread {
-                                  status.text = "Скачивание отменено"
-                                  finishDownloadUi()
-                              }
-                              return@Thread
+                          for ((idx, id) in ids.withIndex()) {
+                              if (cancelFlag.get()) break
+                              val prefix = if (ids.size > 1) "[${idx + 1}/${ids.size}] " else ""
+                              val html = buildBook(id, prefix)
+                              if (cancelFlag.get() || html.isEmpty()) break
+                              val f = File(filesDir, "book$id.html")
+                              f.writeText(html)
+                              lastSaved = f
+                              doneCount++
+                              runOnUiThread { refresh() }
                           }
-                          val f = File(filesDir, "book$id.html")
-                          f.writeText(html)
                           runOnUiThread {
-                              status.text = "Готово: книга $id"
+                              if (cancelFlag.get()) {
+                                  status.text = "Отменено (скачано: $doneCount из ${ids.size})"
+                              } else {
+                                  status.text = if (ids.size == 1) "Готово!" else "Скачано книг: $doneCount / ${ids.size}"
+                              }
                               finishDownloadUi()
-                              open(f)
                               refresh()
+                              if (ids.size == 1 && lastSaved != null && !cancelFlag.get()) {
+                                  open(lastSaved)
+                              }
                           }
                       } catch (e: Exception) {
                           runOnUiThread {
-                              status.text = "Ошибка: " + (e.message ?: "сбой сети")
+                              status.text = "Ошибка (скачано $doneCount): " + (e.message ?: "сбой сети")
                               finishDownloadUi()
+                              refresh()
                           }
                       }
                   }.start()
@@ -606,7 +644,7 @@ jobs:
                   return mt.toString()
               }
 
-              private fun buildBook(id: Int): String {
+              private fun buildBook(id: Int, prefix: String = ""): String {
                   val first = fetch("https://ablibrary.net/book_content/b/$id/1?lang=en")
                   val d0 = Jsoup.parse(first)
                   val rawTitle = d0.selectFirst("meta[property=og:title]")?.attr("content")
@@ -627,7 +665,7 @@ jobs:
                       val pct = ((p * 100) / total.coerceAtLeast(1)).coerceIn(0, 100)
                       runOnUiThread {
                           progress.progress = pct
-                          status.text = "$title\nСкачиваю: $p / $total ($pct%)"
+                          status.text = "$prefix$title\nСкачиваю: $p / $total ($pct%)"
                       }
                       val doc = Jsoup.parse(fetch("https://ablibrary.net/book_content/b/$id/$p?lang=en"))
                       val bl = extract(doc)
