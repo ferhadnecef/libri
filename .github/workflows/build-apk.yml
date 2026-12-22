@@ -1476,14 +1476,16 @@ jobs:
           <!DOCTYPE html><html lang="ar" dir="rtl"><head><meta charset="utf-8">
           <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
           <title>__TITLE__</title><style>
-          @font-face{font-family:'LibriBook';src:url('file:///android_asset/fonts/amiri.woff2') format('woff2');font-display:swap}
-          @font-face{font-family:'LibriSimple';src:url('file:///android_asset/fonts/cairo.woff2') format('woff2');font-display:swap}
+          @font-face{font-family:'LibriBook';src:url('data:font/woff2;base64,__FONT_AMIRI__') format('woff2');font-display:swap}
+          @font-face{font-family:'LibriSimple';src:url('data:font/woff2;base64,__FONT_CAIRO__') format('woff2');font-display:swap}
           :root{
+            color-scheme:light;
             --fs:20px;--lh:1.95;--wd:740px;--align:right;
             --ff:'LibriBook','Amiri','Noto Naskh Arabic',serif;
             --bg:#fbfaf7;--fg:#1d1d1b;--mut:#6b6a63;--ac:#10b981;--ac-soft:rgba(16,185,129,.12);
             --line:#dcd8cc;--sur:#f2efe7;--card:#ffffff;--pill-on:#111827;--hl:#fde68a;
           }
+          html[data-theme="dark"],html[data-theme="amoled"],html[data-theme="glass"]{color-scheme:dark}
           html[data-theme="dark"]{
             --bg:#0d1210;--fg:#e6ece9;--mut:#8ea398;--ac:#34d399;--ac-soft:rgba(52,211,153,.14);
             --line:#1f2c26;--sur:#141d19;--card:#101714;--pill-on:#060908;--hl:#4a3c10;
@@ -1585,6 +1587,7 @@ jobs:
             opacity:0;pointer-events:none;transition:opacity .2s}
           #toast.show{opacity:1}
           .fn-back{position:fixed;bottom:22px;left:50%;transform:translateX(-50%);z-index:25;display:none;align-items:center;gap:6px;padding:10px 18px;border-radius:99px;border:1px solid var(--ac);background:var(--bar);backdrop-filter:blur(16px);color:var(--ac);font-family:system-ui,sans-serif;font-size:13px;font-weight:700;box-shadow:0 10px 28px rgba(0,0,0,.35);cursor:pointer}
+          .top-btn{position:fixed;right:16px;bottom:22px;z-index:24;width:42px;height:42px;border-radius:99px;border:1px solid var(--line);background:var(--card);color:var(--ac);font-size:18px;font-weight:700;display:none;align-items:center;justify-content:center;box-shadow:0 6px 20px rgba(0,0,0,.28);cursor:pointer;opacity:.92}
           </style></head><body>
           <div class="appbar" id="appbar">
             <button class="ibtn" id="backLib" title="Библиотека">←</button>
@@ -1685,6 +1688,7 @@ jobs:
             </div>
           </div>
           <button class="fn-back" id="fnBackBtn">↩ العودة للنص</button>
+          <button class="top-btn" id="topBtn" title="В начало">↑</button>
 
           <script>
           var BID='__BOOK_ID__', BTITLE='__TITLE__', BAUTH='__AUTHOR__';
@@ -1836,10 +1840,12 @@ jobs:
             });
           }
 
+          if(!isMultiVol && !window.LibriNative) g('backLib').style.display='none';
           g('backLib').onclick=function(){
             if(isMultiVol && curVol>0){showHome()}
             else if(window.LibriNative){window.LibriNative.goLibrary()}
           };
+          g('topBtn').onclick=function(){scrollTo({top:0,behavior:'smooth'})};
           g('ttlBtn').onclick=function(){if(isMultiVol && curVol>0)showHome()};
           g('btnFav').onclick=function(){renderFavs();g('favBg').classList.add('open')};
           g('closeFav').onclick=function(){g('favBg').classList.remove('open')};
@@ -1952,22 +1958,32 @@ jobs:
             var txt=window.getSelection()?window.getSelection().toString().trim():'';
             g('selBar').classList.toggle('show',txt.length>0);
           });
-          g('copyMasdar').onclick=function(){
-            var t=selectedWithMasdar(true);
-            if(t && window.LibriNative){window.LibriNative.copyText(t);toast('تم النسخ مع المصدر');window.getSelection().removeAllRanges()}
-          };
-          g('copyPlain').onclick=function(){
-            var t=selectedWithMasdar(false);
-            if(t && window.LibriNative){window.LibriNative.copyText(t);toast('تم النسخ');window.getSelection().removeAllRanges()}
-          };
+          function copyAny(t,msg){
+            if(!t)return;
+            if(window.LibriNative){window.LibriNative.copyText(t);toast(msg);window.getSelection().removeAllRanges();return}
+            if(navigator.clipboard&&navigator.clipboard.writeText){
+              navigator.clipboard.writeText(t).then(function(){toast(msg)}).catch(function(){fallbackCopy(t,msg)});
+            }else{fallbackCopy(t,msg)}
+            window.getSelection().removeAllRanges();
+          }
+          function fallbackCopy(t,msg){
+            var ta=document.createElement('textarea');ta.value=t;ta.style.position='fixed';ta.style.opacity='0';
+            document.body.appendChild(ta);ta.select();try{document.execCommand('copy');toast(msg)}catch(e){}document.body.removeChild(ta);
+          }
+          g('copyMasdar').onclick=function(){copyAny(selectedWithMasdar(true),'تم النسخ مع المصدر')};
+          g('copyPlain').onclick=function(){copyAny(selectedWithMasdar(false),'تم النسخ')};
           g('shareMasdar').onclick=function(){
             var t=selectedWithMasdar(true);
-            if(t && window.LibriNative){window.LibriNative.shareText(t)}
+            if(!t)return;
+            if(window.LibriNative){window.LibriNative.shareText(t)}
+            else if(navigator.share){navigator.share({text:t}).catch(function(){})}
+            else{copyAny(t,'تم النسخ')}
           };
 
           var lastY=0, bar=g('appbar'), histTm=null;
           addEventListener('scroll',function(){
             var y=scrollY;
+            g('topBtn').style.display=y>300?'flex':'none';
             if(y>90 && y>lastY+18) bar.classList.add('hide');
             else if(y<lastY-14 || y<=60) bar.classList.remove('hide');
             lastY=y;
@@ -2027,6 +2043,7 @@ jobs:
           apply();
           </script></body></html>
           RDEOF
+          python3 -c "import base64,pathlib; p=pathlib.Path('app/src/main/assets/reader.html'); s=p.read_text(); s=s.replace('__FONT_AMIRI__',base64.b64encode(pathlib.Path('app/src/main/assets/fonts/amiri.woff2').read_bytes()).decode()).replace('__FONT_CAIRO__',base64.b64encode(pathlib.Path('app/src/main/assets/fonts/cairo.woff2').read_bytes()).decode()); p.write_text(s)"
       - name: setup keystore
         env:
           KEYSTORE_B64: ${{ secrets.KEYSTORE_B64 }}
