@@ -85,9 +85,13 @@ jobs:
           <vector xmlns:android="http://schemas.android.com/apk/res/android"
               android:width="108dp" android:height="108dp"
               android:viewportWidth="108" android:viewportHeight="108">
-              <path android:fillColor="#064E3B" android:pathData="M0,0h108v108h-108z"/>
-              <path android:fillColor="#10B981" android:fillAlpha="0.22"
-                    android:pathData="M54,12A42,42 0 1,0 54,96A42,42 0 1,0 54,12Z"/>
+              <path android:fillColor="#040B08" android:pathData="M0,0h108v108h-108z"/>
+              <path android:fillColor="#064E3B" android:fillAlpha="0.42"
+                    android:pathData="M54,10A44,44 0 1,0 54,98A44,44 0 1,0 54,10Z"/>
+              <path android:fillColor="#10B981" android:fillAlpha="0.18"
+                    android:pathData="M54,24A30,30 0 1,0 54,84A30,30 0 1,0 54,24Z"/>
+              <path android:fillColor="#34D399" android:fillAlpha="0.10"
+                    android:pathData="M54,34A20,20 0 1,0 54,74A20,20 0 1,0 54,34Z"/>
           </vector>
           BGEOF
 
@@ -96,11 +100,27 @@ jobs:
               android:width="108dp" android:height="108dp"
               android:viewportWidth="108" android:viewportHeight="108">
               <path
-                  android:fillColor="#34D399"
-                  android:pathData="M31,34c6,0 16,2 23,7c7,-5 17,-7 23,-7v39c-6,0 -16,2 -23,7c-7,-5 -17,-7 -23,-7V34z"/>
+                  android:fillColor="#0B2219"
+                  android:strokeColor="#10B981"
+                  android:strokeAlpha="0.55"
+                  android:strokeWidth="1.2"
+                  android:pathData="M28,24h52a8,8 0 0,1 8,8v44a8,8 0 0,1 -8,8h-52a8,8 0 0,1 -8,-8v-44a8,8 0 0,1 8,-8z"/>
+              <path
+                  android:fillColor="#10B981"
+                  android:pathData="M31,36c6,0 16,2 23,7c7,-5 17,-7 23,-7v36c-6,0 -16,2 -23,7c-7,-5 -17,-7 -23,-7V36z"/>
               <path
                   android:fillColor="#ECFDF5"
-                  android:pathData="M35,38c5,0 13,2 19,6v31c-6,-4 -14,-6 -19,-6V38zM73,38c-5,0 -13,2 -19,6v31c6,-4 14,-6 19,-6V38z"/>
+                  android:fillAlpha="0.94"
+                  android:pathData="M34.5,39.5c5,0 13,2 19.5,6v29c-6.5,-4 -14.5,-6 -19.5,-6V39.5zM73.5,39.5c-5,0 -13,2 -19.5,6v29c6.5,-4 14.5,-6 19.5,-6V39.5z"/>
+              <path
+                  android:fillColor="#34D399"
+                  android:pathData="M51.5,31h5v16l-2.5,-2.5l-2.5,2.5z"/>
+              <path
+                  android:strokeColor="#059669"
+                  android:strokeAlpha="0.45"
+                  android:strokeWidth="1.6"
+                  android:strokeLineCap="round"
+                  android:pathData="M39,47l10,2M39,53l10,2M39,59l10,2M69,47l-10,2M69,53l-10,2M69,59l-10,2"/>
           </vector>
           FGEOF
 
@@ -490,6 +510,12 @@ jobs:
                   var finalMsg = ""
                   var openFile: File? = null
                   val effectiveMerge = mergeMode || appendPath != null
+                  val existingBids = if (appendPath != null) {
+                      runCatching {
+                          Regex("data-bid=\"(\\d+)\"").findAll(File(appendPath).readText())
+                              .mapNotNull { it.groupValues[1].toIntOrNull() }.toSet()
+                      }.getOrDefault(emptySet())
+                  } else emptySet()
                   val baseVolOffset = if (appendPath != null) {
                       runCatching {
                           val t = File(appendPath).readText()
@@ -536,7 +562,7 @@ jobs:
                   try {
                       for ((idx, id) in ids.withIndex()) {
                           if (cancelFlag.get()) break
-                          if (id in doneIds) continue
+                          if (id in doneIds || id in existingBids) continue
                           val prefix = if (ids.size > 1) "[${idx + 1}/${ids.size}] " else ""
                           val book = fetchBookData(id, prefix)
                           if (cancelFlag.get() || book.body.isEmpty()) break
@@ -589,6 +615,10 @@ jobs:
                                   } else {
                                       oldHtml.replaceFirst(Regex("</div>\\s*<div class=\"sel-bar\""), "$newTpls</div><div class=\"sel-bar\"")
                                   }
+                                  val newTotalVols = baseVolOffset + doneIds.size
+                                  val cleanTitle = oldTitle.replace(Regex("\\s*\\(\\d+\\)$"), "")
+                                  val nextTitle = "$cleanTitle ($newTotalVols)"
+                                  u = u.replaceFirst(Regex("<title>.*?</title>"), "<title>${esc(nextTitle)}</title>")
                                   u = if (u.contains("<meta name=\"libri-ids\"")) {
                                       u.replaceFirst(Regex("<meta name=\"libri-ids\" content=\".*?\">"), "<meta name=\"libri-ids\" content=\"${esc(combinedIds)}\">")
                                   } else {
@@ -985,12 +1015,7 @@ jobs:
           import android.content.Intent
           import android.content.pm.PackageManager
           import android.content.res.Configuration
-          import android.graphics.Canvas
           import android.graphics.Color
-          import android.graphics.ColorFilter
-          import android.graphics.Paint
-          import android.graphics.PixelFormat
-          import android.graphics.drawable.Drawable
           import android.graphics.drawable.GradientDrawable
           import android.net.Uri
           import android.os.Build
@@ -1009,8 +1034,6 @@ jobs:
           import android.widget.CheckBox
           import android.widget.EditText
           import android.widget.FrameLayout
-          import android.widget.ImageButton
-          import android.widget.ImageView
           import android.widget.LinearLayout
           import android.widget.ProgressBar
           import android.widget.ScrollView
@@ -1424,35 +1447,6 @@ jobs:
                   }.getOrNull() ?: Pair(fallbackId, fallbackId)
               }
 
-              private fun trashIcon(color: Int): Drawable = object : Drawable() {
-                  private val p = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-                      this.color = color
-                      style = Paint.Style.STROKE
-                      strokeWidth = dp(1).toFloat().coerceAtLeast(2.2f)
-                      strokeCap = Paint.Cap.ROUND
-                      strokeJoin = Paint.Join.ROUND
-                  }
-                  override fun getIntrinsicWidth(): Int = dp(16)
-                  override fun getIntrinsicHeight(): Int = dp(16)
-                  override fun draw(c: Canvas) {
-                      val w = bounds.width().toFloat()
-                      val h = bounds.height().toFloat()
-                      val l = bounds.left.toFloat()
-                      val t = bounds.top.toFloat()
-                      c.drawLine(l + w * 0.15f, t + h * 0.25f, l + w * 0.85f, t + h * 0.25f, p)
-                      c.drawLine(l + w * 0.36f, t + h * 0.12f, l + w * 0.64f, t + h * 0.12f, p)
-                      c.drawLine(l + w * 0.36f, t + h * 0.12f, l + w * 0.32f, t + h * 0.25f, p)
-                      c.drawLine(l + w * 0.64f, t + h * 0.12f, l + w * 0.68f, t + h * 0.25f, p)
-                      c.drawRect(l + w * 0.24f, t + h * 0.25f, l + w * 0.76f, t + h * 0.88f, p)
-                      c.drawLine(l + w * 0.42f, t + h * 0.42f, l + w * 0.42f, t + h * 0.72f, p)
-                      c.drawLine(l + w * 0.58f, t + h * 0.42f, l + w * 0.58f, t + h * 0.72f, p)
-                  }
-                  override fun setAlpha(alpha: Int) { p.alpha = alpha }
-                  override fun setColorFilter(cf: ColorFilter?) { p.colorFilter = cf }
-                  @Suppress("DEPRECATION")
-                  override fun getOpacity(): Int = PixelFormat.TRANSLUCENT
-              }
-
               private fun refresh() {
                   list.removeAllViews()
                   val dark = isDarkMode()
@@ -1710,38 +1704,72 @@ jobs:
                       for (f in files) {
                           if (hits.size >= 45) break
                           val (bookTitle, _) = readBookMeta(f)
-                          val raw = runCatching { f.readText() }.getOrNull() ?: continue
-                          val startIdx = raw.indexOf("<div id=\"readArea\">")
-                          if (startIdx < 0) continue
-                          val endIdx = raw.indexOf("<div class=\"sel-bar\"", startIdx).let { if (it < 0) raw.length else it }
-                          val body = raw.substring(startIdx, endIdx)
-
-                          val tplMatches = tplPat.findAll(body).map {
-                              Triple(it.range.first, it.groupValues[1].toIntOrNull() ?: 0, it.groupValues[2])
-                          }.toList()
-
                           var fileHits = 0
-                          for (m in leafPat.findAll(body)) {
-                              if (hits.size >= 45 || fileHits >= 6) break
-                              val plain = tagPat.replace(m.groupValues[2], " ").replace(Regex("\\s+"), " ").trim()
-                              val norm = nzAr(plain)
-                              val idx = norm.indexOf(nq)
-                              if (idx < 0) continue
-                              val pos = m.range.first
-                              val volInfo = tplMatches.lastOrNull { it.first < pos }
-                              val volNum = volInfo?.second ?: 0
-                              val volTitle = volInfo?.third?.ifBlank { bookTitle } ?: bookTitle
-                              val pageNum = m.groupValues[1]
-                              val from = (idx - 24).coerceAtLeast(0)
-                              val to = (idx + nq.length + 48).coerceAtMost(plain.length)
-                              val snip = (if (from > 0) "…" else "") + plain.substring(from, to) + (if (to < plain.length) "…" else "")
-                              val lbl = buildString {
-                                  append(volTitle)
-                                  if (volNum > 0 && !volTitle.contains("ج")) append(" · ج ").append(volNum)
-                                  append(" · ص ").append(pageNum).append("\n").append(snip)
+                          var curVol = 0
+                          var curVolTitle = bookTitle
+                          var inRead = false
+                          val buf = StringBuilder()
+                          val cbuf = CharArray(65536)
+                          runCatching {
+                              f.bufferedReader().use { br ->
+                                  while (hits.size < 45 && fileHits < 6) {
+                                      val n = br.read(cbuf)
+                                      if (n <= 0) break
+                                      buf.append(cbuf, 0, n)
+                                      if (!inRead) {
+                                          val sIdx = buf.indexOf("<div id=\"readArea\">")
+                                          if (sIdx >= 0) {
+                                              inRead = true
+                                              buf.delete(0, sIdx)
+                                          } else {
+                                              if (buf.length > 64) buf.delete(0, buf.length - 64)
+                                              continue
+                                          }
+                                      }
+                                      val endBar = buf.indexOf("<div class=\"sel-bar\"")
+                                      val chunk = if (endBar >= 0) buf.substring(0, endBar) else {
+                                          val lastEnd = buf.lastIndexOf("</section>")
+                                          if (lastEnd < 0) continue
+                                          val sub = buf.substring(0, lastEnd + 10)
+                                          buf.delete(0, lastEnd + 10)
+                                          sub
+                                      }
+                                      val tplMatches = tplPat.findAll(chunk).map {
+                                          Triple(it.range.first, it.groupValues[1].toIntOrNull() ?: 0, it.groupValues[2])
+                                      }.toList()
+                                      var tIdx = 0
+                                      for (m in leafPat.findAll(chunk)) {
+                                          if (hits.size >= 45 || fileHits >= 6) break
+                                          val pos = m.range.first
+                                          while (tIdx < tplMatches.size && tplMatches[tIdx].first < pos) {
+                                              curVol = tplMatches[tIdx].second
+                                              curVolTitle = tplMatches[tIdx].third.ifBlank { bookTitle }
+                                              tIdx++
+                                          }
+                                          val plain = tagPat.replace(m.groupValues[2], " ").replace(Regex("\\s+"), " ").trim()
+                                          val norm = nzAr(plain)
+                                          val idx = norm.indexOf(nq)
+                                          if (idx < 0) continue
+                                          val pageNum = m.groupValues[1]
+                                          val from = (idx - 24).coerceAtLeast(0)
+                                          val to = (idx + nq.length + 48).coerceAtMost(plain.length)
+                                          val snip = (if (from > 0) "…" else "") + plain.substring(from, to) + (if (to < plain.length) "…" else "")
+                                          val lbl = buildString {
+                                              append(curVolTitle)
+                                              if (curVol > 0 && !curVolTitle.contains("ج")) append(" · ج ").append(curVol)
+                                              append(" · ص ").append(pageNum).append("\n").append(snip)
+                                          }
+                                          hits.add(SearchHit(f, curVol, "p$pageNum", lbl))
+                                          fileHits++
+                                      }
+                                      while (tIdx < tplMatches.size) {
+                                          curVol = tplMatches[tIdx].second
+                                          curVolTitle = tplMatches[tIdx].third.ifBlank { bookTitle }
+                                          tIdx++
+                                      }
+                                      if (endBar >= 0) break
+                                  }
                               }
-                              hits.add(SearchHit(f, volNum, "p$pageNum", lbl))
-                              fileHits++
                           }
                       }
                       runOnUiThread {
