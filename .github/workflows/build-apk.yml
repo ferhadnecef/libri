@@ -2228,24 +2228,39 @@ jobs:
                   val mutCol = if (dark) Color.parseColor("#8EA398") else Color.parseColor("#6B6A63")
                   val lineCol = if (dark) Color.parseColor("#1E2D26") else Color.parseColor("#DCD8CC")
                   val box = FrameLayout(this).apply { setPadding(dp(18), dp(12), dp(18), dp(4)) }
+                  lateinit var searchDlg: AlertDialog
                   val qEdit = EditText(this).apply {
                       hint = L.searchInBooksHint
                       setHintTextColor(mutCol)
                       setTextColor(fgCol)
                       isSingleLine = true
+                      imeOptions = android.view.inputmethod.EditorInfo.IME_ACTION_SEARCH
                       setPadding(dp(16), dp(10), dp(16), dp(10))
                       background = pillBg(surCol, 22, lineCol)
+                      setOnEditorActionListener { _, actionId, _ ->
+                          if (actionId == android.view.inputmethod.EditorInfo.IME_ACTION_SEARCH ||
+                              actionId == android.view.inputmethod.EditorInfo.IME_ACTION_DONE
+                          ) {
+                              val q = text.toString().trim()
+                              if (q.isNotEmpty()) {
+                                  searchDlg.dismiss()
+                                  searchInsideAllBooks(q)
+                              }
+                              true
+                          } else false
+                      }
                   }
                   box.addView(qEdit)
-                  AlertDialog.Builder(this)
+                  searchDlg = AlertDialog.Builder(this)
                       .setTitle(L.searchInBooks)
                       .setView(box)
                       .setPositiveButton(L.searchBtn) { _, _ ->
                           val q = qEdit.text.toString().trim()
-                          if (q.length >= 2) searchInsideAllBooks(q)
+                          if (q.isNotEmpty()) searchInsideAllBooks(q)
                       }
                       .setNegativeButton(L.cancel, null)
-                      .show()
+                      .create()
+                  searchDlg.show()
               }
 
               private fun searchInsideAllBooks(query: String) {
@@ -2256,7 +2271,7 @@ jobs:
                       val files = filesDir.listFiles().orEmpty()
                           .filter { it.name.startsWith("book") && it.name.endsWith(".html") }
                           .sortedByDescending { it.lastModified() }
-                      val leafPat = Regex("<section class=\"leaf\" id=\"p(\\d+)\">(.*?)</section>", RegexOption.DOT_MATCHES_ALL)
+                      val leafPat = Regex("<section class=\"leaf\" id=\"p(\\d+)\"(?:\\s+data-plabel=\"([^\"]*)\")?[^>]*>(.*?)</section>", RegexOption.DOT_MATCHES_ALL)
                       val tplPat = Regex("<template class=\"vol-tpl\" data-vol=\"(\\d+)\"[^>]*data-title=\"([^\"]*)\"")
                       val tagPat = Regex("<[^>]+>")
 
@@ -2305,7 +2320,7 @@ jobs:
                                               curVolTitle = tplMatches[tIdx].third.ifBlank { bookTitle }
                                               tIdx++
                                           }
-                                          val plain = tagPat.replace(m.groupValues[2], " ").replace(Regex("\\s+"), " ").trim()
+                                          val plain = tagPat.replace(m.groupValues[3], " ").replace(Regex("\\s+"), " ").trim()
                                           val normChars = StringBuilder()
                                           val mapIdx = mutableListOf<Int>()
                                           for (ci in plain.indices) {
@@ -2325,6 +2340,7 @@ jobs:
                                           var origEnd = (mapIdx[idx + nq.length - 1] + 1).coerceAtMost(plain.length)
                                           while (origEnd < plain.length && (plain[origEnd] in '\u064B'..'\u065F' || plain[origEnd] == '\u0670')) origEnd++
                                           val pageNum = m.groupValues[1]
+                                          val pageLabel = m.groupValues[2].ifBlank { pageNum }
                                           val from = (origStart - 28).coerceAtLeast(0)
                                           val to = (origEnd + 54).coerceAtMost(plain.length)
                                           val prefixEll = if (from > 0) "…" else ""
@@ -2333,7 +2349,7 @@ jobs:
                                           val mEnd = (prefixEll.length + (origEnd - from)).coerceAtMost(snip.length)
                                           val lbl = buildString {
                                               append(curVolTitle)
-                                              append(" · ص ").append(pageNum).append("\n").append(snip)
+                                              append(" · ص ").append(pageLabel).append("\n").append(snip)
                                           }
                                           hits.add(SearchHit(f, curVol, "p$pageNum", lbl, mStart, mEnd))
                                           fileHits++
