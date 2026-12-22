@@ -865,7 +865,7 @@ jobs:
                   val ft = StringBuilder()
                   val noteNums = mutableSetOf<String>()
                   val seenIds = mutableSetOf<String>()
-                  val fnPat = Regex("^(?:\\(\\s*|\\[\\s*)?([\\d\\u0660-\\u0669\\u06F0-\\u06F9]+)(?:\\s*\\)|\\s*\\])?(?:\\s*[-–:.]\\s*|\\s+).*")
+                  val fnPat = Regex("^(?:[\\(\\[«‹\\{]\\s*)?([\\d\\u0660-\\u0669\\u06F0-\\u06F9]+)(?:\\s*[\\)\\]»›\\}])?(?:\\s*[-–:.]\\s*|\\s+).*")
                   for ((k, _, t) in bl) {
                       if (k == "matn") continue
                       for (ln in t.split("\n")) {
@@ -886,10 +886,10 @@ jobs:
                       var x = esc(cleanSpaces(paraBuf.toString()))
                       paraBuf.setLength(0)
                       if (noteNums.isNotEmpty()) {
-                          x = Regex("(?:\\(\\s*|\\[\\s*)([\\d\\u0660-\\u0669\\u06F0-\\u06F9]+)(?:\\s*\\)|\\s*\\])").replace(x) {
-                              val raw = it.groupValues[1]
+                          x = Regex("(?:\\(\\s*([\\d\\u0660-\\u0669\\u06F0-\\u06F9]+)\\s*\\)|\\[\\s*([\\d\\u0660-\\u0669\\u06F0-\\u06F9]+)\\s*\\]|«\\s*([\\d\\u0660-\\u0669\\u06F0-\\u06F9]+)\\s*»|‹\\s*([\\d\\u0660-\\u0669\\u06F0-\\u06F9]+)\\s*›|\\{\\s*([\\d\\u0660-\\u0669\\u06F0-\\u06F9]+)\\s*\\})").replace(x) {
+                              val raw = it.groupValues.drop(1).firstOrNull { g -> g.isNotEmpty() } ?: ""
                               val num = normDigits(raw)
-                              if (num in noteNums) "<a class=\"mk\" href=\"#f$p-$num\">(${raw})</a>" else it.value
+                              if (num in noteNums) "<a class=\"mk\" href=\"#f$p-$num\">${it.value}</a>" else it.value
                           }
                       }
                       mt.append("<p class=\"mt\">").append(x).append("</p>")
