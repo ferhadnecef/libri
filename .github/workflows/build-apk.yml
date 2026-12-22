@@ -229,6 +229,14 @@ jobs:
               val thGlass get() = t("Стекло", "Şüşə", "زجاج")
               val fontLbl get() = t("Размер шрифта", "Şrift ölçüsü", "حجم الخط")
               val repoLink get() = t("Репозиторий на GitHub · ferhadnecef/libri", "GitHub repozitoriyası · ferhadnecef/libri", "مستودع GitHub · ferhadnecef/libri")
+              val backupLbl get() = t("Резервная копия (ZIP)", "Ehtiyat nüsxə (ZIP)", "النسخ الاحتياطي (ZIP)")
+              val backupExport get() = t("Экспорт ZIP", "ZIP ixrac", "تصدير ZIP")
+              val backupRestore get() = t("Восстановить", "Bərpa et", "استعادة")
+              val backupEmpty get() = t("Нет книг для копирования", "Köçürmək üçün kitab yoxdur", "لا توجد كتب للنسخ")
+              val backupBusy get() = t("Создаю ZIP-архив…", "ZIP arxivi hazırlanır…", "جارٍ إنشاء ملف ZIP…")
+              val restoring get() = t("Восстанавливаю из ZIP…", "ZIP-dən bərpa edilir…", "جارٍ الاستعادة من ZIP…")
+              fun backupSaved(name: String) = t("Копия сохранена: Download/Libri/$name", "Nüsxə saxlanıldı: Download/Libri/$name", "تم حفظ النسخة: Download/Libri/$name")
+              fun restoredCount(n: Int) = t("Восстановлено книг: $n", "Bərpa edilmiş kitablar: $n", "تمت استعادة $n كتاب")
               fun searchHitsTitle(n: Int) = t("Найдено совпадений: $n", "Tapılan nəticələr: $n", "النتائج: $n")
               fun confirmDeletePinned(n: Int) = t(
                   "Среди выбранных есть избранные книги ($n). Точно удалить?",
@@ -1084,6 +1092,7 @@ jobs:
           import android.app.AlertDialog
           import android.content.ClipData
           import android.content.ClipboardManager
+          import android.content.ContentValues
           import android.content.Context
           import android.content.Intent
           import android.content.pm.PackageManager
@@ -1100,6 +1109,8 @@ jobs:
           import android.net.Uri
           import android.os.Build
           import android.os.Bundle
+          import android.os.Environment
+          import android.provider.MediaStore
           import android.text.Spannable
           import android.text.SpannableString
           import android.text.TextUtils
@@ -1128,6 +1139,13 @@ jobs:
           import java.io.File
           import java.net.HttpURLConnection
           import java.net.URL
+          import java.text.SimpleDateFormat
+          import java.util.Date
+          import java.util.Locale
+          import java.util.zip.ZipEntry
+          import java.util.zip.ZipInputStream
+          import java.util.zip.ZipOutputStream
+          import org.json.JSONArray
           import org.json.JSONObject
 
           class MainActivity : Activity() {
@@ -1533,6 +1551,105 @@ jobs:
               override fun onDestroy() {
                   DownloadService.listener = null
                   super.onDestroy()
+              }
+
+              @Suppress("DEPRECATION")
+              override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
+                  super.onActivityResult(requestCode, resultCode, data)
+                  if (requestCode == 201 && resultCode == RESULT_OK) {
+                      data?.data?.let { restoreBackupZip(it) }
+                  }
+              }
+
+              private fun exportBackupZip() {
+                  val books = filesDir.listFiles().orEmpty()
+                      .filter { it.name.startsWith("book") && it.name.endsWith(".html") }
+                  if (books.isEmpty()) {
+                      status.text = L.backupEmpty
+                      return
+                  }
+                  status.text = L.backupBusy
+                  Thread {
+                      val stamp = SimpleDateFormat("yyyyMMdd_HHmm", Locale.US).format(Date())
+                      val zipName = "Libri_Backup_$stamp.zip"
+                      val ok = runCatching {
+                          val pinned = getSharedPreferences("libri_pins", MODE_PRIVATE)
+                              .getStringSet("pinned", emptySet()).orEmpty()
+                          fun writeZipTo(out: java.io.OutputStream) {
+                              ZipOutputStream(out.buffered()).use { zos ->
+                                  for (f in books) {
+                                      zos.putNextEntry(ZipEntry(f.name))
+                                      f.inputStream().use { it.copyTo(zos) }
+                                      zos.closeEntry()
+                                  }
+                                  zos.putNextEntry(ZipEntry("pins.json"))
+                                  zos.write(JSONArray(pinned.toList()).toString().toByteArray(Charsets.UTF_8))
+                                  zos.closeEntry()
+                              }
+                          }
+                          if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                              val relPath = "${Environment.DIRECTORY_DOWNLOADS}/Libri"
+                              val cv = ContentValues().apply {
+                                  put(MediaStore.Downloads.DISPLAY_NAME, zipName)
+                                  put(MediaStore.Downloads.MIME_TYPE, "application/zip")
+                                  put(MediaStore.Downloads.RELATIVE_PATH, relPath)
+                                  put(MediaStore.Downloads.IS_PENDING, 1)
+                              }
+                              val uri = contentResolver.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, cv)
+                                  ?: error("MediaStore insert failed")
+                              contentResolver.openOutputStream(uri)?.use { writeZipTo(it) }
+                              cv.clear()
+                              cv.put(MediaStore.Downloads.IS_PENDING, 0)
+                              contentResolver.update(uri, cv, null, null)
+                          } else {
+                              val dir = File(
+                                  Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS),
+                                  "Libri"
+                              )
+                              if (!dir.exists()) dir.mkdirs()
+                              File(dir, zipName).outputStream().use { writeZipTo(it) }
+                          }
+                      }.isSuccess
+                      runOnUiThread {
+                          status.text = if (ok) L.backupSaved(zipName) else L.netFail
+                      }
+                  }.start()
+              }
+
+              private fun restoreBackupZip(uri: Uri) {
+                  status.text = L.restoring
+                  Thread {
+                      var count = 0
+                      runCatching {
+                          contentResolver.openInputStream(uri)?.use { inp ->
+                              ZipInputStream(inp.buffered()).use { zis ->
+                                  var entry = zis.nextEntry
+                                  while (entry != null) {
+                                      if (!entry.isDirectory) {
+                                          val safeName = File(entry.name).name
+                                          if (safeName == "pins.json") {
+                                              val raw = zis.readBytes().toString(Charsets.UTF_8)
+                                              val arr = JSONArray(raw)
+                                              val sp = getSharedPreferences("libri_pins", MODE_PRIVATE)
+                                              val cur = sp.getStringSet("pinned", emptySet()).orEmpty().toMutableSet()
+                                              for (i in 0 until arr.length()) cur.add(arr.getString(i))
+                                              sp.edit().putStringSet("pinned", cur).apply()
+                                          } else if (safeName.startsWith("book") && safeName.endsWith(".html")) {
+                                              File(filesDir, safeName).outputStream().use { zis.copyTo(it) }
+                                              count++
+                                          }
+                                      }
+                                      zis.closeEntry()
+                                      entry = zis.nextEntry
+                                  }
+                              }
+                          }
+                      }
+                      runOnUiThread {
+                          refresh()
+                          status.text = L.restoredCount(count)
+                      }
+                  }.start()
               }
 
               private fun applyDownloadState(running: Boolean, pct: Int, text: String) {
@@ -2435,7 +2552,49 @@ jobs:
                   fsRow.addView(bPlus)
                   box.addView(fsRow)
 
-                  AlertDialog.Builder(this)
+                  box.addView(TextView(this).apply {
+                      text = L.backupLbl
+                      textSize = 13f
+                      setTextColor(fgCol)
+                      setPadding(0, dp(14), 0, dp(6))
+                  })
+                  val bkRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+                  lateinit var dlgRef: AlertDialog
+                  val bExport = Button(this).apply {
+                      text = L.backupExport
+                      isAllCaps = false
+                      textSize = 13f
+                      setTextColor(Color.parseColor("#042016"))
+                      background = pillBg(emerald, 20)
+                      layoutParams = LinearLayout.LayoutParams(0, dp(40), 1f).apply { marginEnd = dp(8) }
+                      setOnClickListener {
+                          dlgRef.dismiss()
+                          exportBackupZip()
+                      }
+                  }
+                  val bRestore = Button(this).apply {
+                      text = L.backupRestore
+                      isAllCaps = false
+                      textSize = 13f
+                      setTextColor(fgCol)
+                      background = pillBg(surCol, 20, lineCol)
+                      layoutParams = LinearLayout.LayoutParams(0, dp(40), 1f)
+                      setOnClickListener {
+                          dlgRef.dismiss()
+                          val i = Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
+                              addCategory(Intent.CATEGORY_OPENABLE)
+                              type = "application/zip"
+                              putExtra(Intent.EXTRA_MIME_TYPES, arrayOf("application/zip", "application/x-zip-compressed", "application/octet-stream"))
+                          }
+                          @Suppress("DEPRECATION")
+                          startActivityForResult(i, 201)
+                      }
+                  }
+                  bkRow.addView(bExport)
+                  bkRow.addView(bRestore)
+                  box.addView(bkRow)
+
+                  dlgRef = AlertDialog.Builder(this)
                       .setTitle(L.settingsTitle)
                       .setView(box)
                       .setPositiveButton(L.save) { _, _ ->
@@ -2443,7 +2602,8 @@ jobs:
                           recreate()
                       }
                       .setNegativeButton(L.cancel, null)
-                      .show()
+                      .create()
+                  dlgRef.show()
               }
 
               private fun searchBooks(query: String) {
