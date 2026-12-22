@@ -836,33 +836,48 @@ jobs:
                           ft.append("<p class=\"ep\"$idAttr>").append(esc(s)).append("</p>")
                       }
                   }
+                  val paraBuf = StringBuilder()
+                  fun flushPara() {
+                      if (paraBuf.isEmpty()) return
+                      var x = esc(paraBuf.toString().trim())
+                      paraBuf.setLength(0)
+                      if (noteNums.isNotEmpty()) {
+                          x = Regex("(?:\\(\\s*|\\[\\s*)([\\d\\u0660-\\u0669\\u06F0-\\u06F9]+)(?:\\s*\\)|\\s*\\])").replace(x) {
+                              val raw = it.groupValues[1]
+                              val num = normDigits(raw)
+                              if (num in noteNums) "<a class=\"mk\" href=\"#f$p-$num\">(${raw})</a>" else it.value
+                          }
+                      }
+                      mt.append("<p class=\"mt\">").append(x).append("</p>")
+                  }
                   for ((k, g, t) in bl) {
                       if (k != "matn") continue
                       for (ln in t.split("\n")) {
                           val s = ln.trim()
-                          if (s.isEmpty()) continue
+                          if (s.isEmpty()) { flushPara(); continue }
                           when (g) {
-                              "h" -> mt.append("<h3 class=\"rub\">").append(esc(s)).append("</h3>")
-                              "v" -> if (s.contains("*")) {
-                                  val hh = s.split("*", limit = 2)
-                                  mt.append("<div class=\"bayt\"><span>").append(esc(hh[0].trim()))
-                                      .append("</span><span>").append(esc(hh[1].trim())).append("</span></div>")
-                              } else {
-                                  mt.append("<div class=\"bayt one\"><span>").append(esc(s)).append("</span></div>")
+                              "h" -> { flushPara(); mt.append("<h3 class=\"rub\">").append(esc(s)).append("</h3>") }
+                              "v" -> {
+                                  flushPara()
+                                  if (s.contains("*")) {
+                                      val hh = s.split("*", limit = 2)
+                                      mt.append("<div class=\"bayt\"><span>").append(esc(hh[0].trim()))
+                                          .append("</span><span>").append(esc(hh[1].trim())).append("</span></div>")
+                                  } else {
+                                      mt.append("<div class=\"bayt one\"><span>").append(esc(s)).append("</span></div>")
+                                  }
                               }
                               else -> {
-                                  var x = esc(s)
-                                  if (noteNums.isNotEmpty()) {
-                                      x = Regex("(?:\\(\\s*|\\[\\s*)([\\d\\u0660-\\u0669\\u06F0-\\u06F9]+)(?:\\s*\\)|\\s*\\])").replace(x) {
-                                          val raw = it.groupValues[1]
-                                          val num = normDigits(raw)
-                                          if (num in noteNums) "<a class=\"mk\" href=\"#f$p-$num\">(${raw})</a>" else it.value
-                                      }
+                                  if (paraBuf.isNotEmpty()) paraBuf.append(' ')
+                                  paraBuf.append(s)
+                                  val lastCh = s.last()
+                                  if (lastCh == '.' || lastCh == ':' || lastCh == '؟' || lastCh == '!' || lastCh == '»') {
+                                      flushPara()
                                   }
-                                  mt.append("<p class=\"mt\">").append(x).append("</p>")
                               }
                           }
                       }
+                      flushPara()
                   }
                   if (ft.isNotEmpty()) {
                       mt.append("<details class=\"grp\" open><summary><i class=\"num\">حواشي</i></summary>")
@@ -917,6 +932,7 @@ jobs:
                   val title = rawTitle
                       .replace(Regex("\\s*—\\s*Page.*$"), "")
                       .replace(Regex("\\s*\\|.*$"), "")
+                      .replace(Regex("\\s*Vol\\.\\s*\\d+.*$", RegexOption.IGNORE_CASE), "")
                       .trim()
                       .ifEmpty { "كتاب $id" }
                   val author = d0.selectFirst("meta[itemprop=author]")?.attr("content") ?: ""
@@ -3233,7 +3249,7 @@ jobs:
             var pLabel=(leaf && leaf.dataset && leaf.dataset.plabel) ? leaf.dataset.plabel : pNum;
             var p='ص '+pLabel;
             var tpl=(isMultiVol && curVol>0) ? volTpls.find(function(t){return +t.dataset.vol===curVol}) : null;
-            var bookName=(tpl && tpl.dataset.title) ? tpl.dataset.title : BTITLE;
+            var bookName=((tpl && tpl.dataset.title) ? tpl.dataset.title : BTITLE).replace(/\s*Vol\.\s*\d+/gi,'').trim();
             var bookAuth=(tpl && tpl.dataset.author!==undefined && tpl.dataset.author!=='') ? tpl.dataset.author : BAUTH;
             var vLbl=(tpl && tpl.dataset.vnum) ? tpl.dataset.vnum : (BVOL ? BVOL : (isMultiVol && curVol>0 ? ('الجزء '+curVol) : ''));
             var vTitle=(vLbl && bookName.indexOf(vLbl)<0) ? (bookName+' — '+vLbl) : bookName;
