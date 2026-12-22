@@ -1691,7 +1691,7 @@ jobs:
             volTpls.forEach(function(t){
               var c=document.createElement('div');
               c.className='vol-card';
-              c.innerHTML='<div class="vn">الجزء '+t.dataset.vol+'</div><div class="vp">'+t.dataset.pages+' صفحة</div>';
+              c.innerHTML='<div class="vn">'+(t.dataset.title||('الجزء '+t.dataset.vol))+'</div><div class="vp">#'+t.dataset.vol+' · '+t.dataset.pages+' صفحة</div>';
               c.onclick=function(){openVolume(+t.dataset.vol,0,null)};
               g('volGrid').appendChild(c);
             });
