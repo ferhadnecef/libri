@@ -2713,7 +2713,7 @@ jobs:
           <div class="searchbar" id="searchbar">
             <input id="q" type="search" placeholder="بحث في الكتاب…">
             <span id="nh" style="font-size:12px;color:var(--mut)"></span>
-            <button id="pv">‹</button><button id="nx">›</button>
+            <button id="srchListBtn" title="النتائج">☰</button><button id="pv">‹</button><button id="nx">›</button>
           </div>
           <div class="wrap">
             <div id="homeView">
@@ -2799,6 +2799,12 @@ jobs:
             <div class="drawer">
               <div class="dr-hd"><h3>سجل القراءة</h3><button class="pill-btn" id="clearHist">حذف غير المثبت</button><button class="ibtn" id="closeHist">✕</button></div>
               <div id="histList"></div>
+            </div>
+          </div>
+          <div class="drawer-bg" id="srchBg">
+            <div class="drawer">
+              <div class="dr-hd"><h3 id="srchTitle">نتائج البحث</h3><button class="ibtn" id="closeSrch">✕</button></div>
+              <div id="srchList"></div>
             </div>
           </div>
           <button class="fn-back" id="fnBackBtn">↩ العودة للنص</button>
@@ -3005,56 +3011,121 @@ jobs:
           function clr(){
             IX.forEach(function(o){o.e.classList.remove('hit')});
             H=[];HI=-1;ALL_H=[];g('nh').textContent='';
-            var old=g('allSearchRes');if(old)old.remove();
+            if(g('srchList'))g('srchList').innerHTML='';
           }
-          function goH(i){
-            if(isMultiVol && ALL_H.length){
-              HI=(i+ALL_H.length)%ALL_H.length;
-              var item=ALL_H[HI];
-              g('nh').textContent=(HI+1)+'/'+ALL_H.length+' · ج '+item.vol;
+          function mapNormMatch(plain, nq){
+            var nc='', map=[];
+            for(var i=0;i<plain.length;i++){
+              var ch=plain[i];
+              if(/[\u064B-\u065F\u0670\u0640]/.test(ch))continue;
+              var m=ch==='أ'||ch==='إ'||ch==='آ'?'\u0627':(ch==='ى'?'\u064A':ch);
+              nc+=m; map.push(i);
+            }
+            var idx=nc.indexOf(nq);
+            if(idx<0)return null;
+            var s=map[idx], e=map[idx+nq.length-1]+1;
+            while(e<plain.length && /[\u064B-\u065F\u0670]/.test(plain[e]))e++;
+            var from=Math.max(0,s-28), to=Math.min(plain.length,e+54);
+            var pre=from>0?'…':'', post=to<plain.length?'…':'';
+            var raw=plain.slice(from,to);
+            var ms=s-from, me=e-from;
+            function escH(x){return x.replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;')}
+            return pre+escH(raw.slice(0,ms))+'<mark style="background:var(--ac-soft);color:var(--ac);font-weight:700;padding:0 4px;border-radius:5px">'+escH(raw.slice(ms,me))+'</mark>'+escH(raw.slice(me))+post;
+          }
+          function jumpToSearchHit(i){
+            var list=isMultiVol?ALL_H:H;
+            if(!list.length)return;
+            HI=(i+list.length)%list.length;
+            var item=list[HI];
+            g('nh').textContent=(HI+1)+'/'+list.length+(isMultiVol?' · ج '+item.vol:'');
+            if(isMultiVol){
               if(curVol!==item.vol){
                 openVolume(item.vol,0,item.page);
                 setTimeout(function(){
                   var els=g('readArea').querySelectorAll('.mt,.rub,.bayt,.ep');
-                  if(els[item.idx]){els[item.idx].classList.add('hit');els[item.idx].scrollIntoView({block:'center'})}
-                },60);
-              } else {
+                  if(els[item.idx]){var d=els[item.idx].closest('details');if(d)d.open=true;els[item.idx].classList.add('hit');els[item.idx].scrollIntoView({block:'center'})}
+                },80);
+              }else{
                 var els=g('readArea').querySelectorAll('.mt,.rub,.bayt,.ep');
                 IX.forEach(function(o){o.e.classList.remove('hit')});
-                if(els[item.idx]){els[item.idx].classList.add('hit');els[item.idx].scrollIntoView({block:'center'})}
+                if(els[item.idx]){var d=els[item.idx].closest('details');if(d)d.open=true;els[item.idx].classList.add('hit');els[item.idx].scrollIntoView({block:'center'})}
               }
-              return;
+            }else{
+              IX.forEach(function(o){o.e.classList.remove('hit')});
+              var e=item.e,d=e.closest('details');if(d)d.open=true;
+              e.classList.add('hit');e.scrollIntoView({block:'center'});
             }
-            if(!H.length)return;
-            HI=(i+H.length)%H.length;
-            var e=H[HI].e,d=e.closest('details');if(d)d.open=true;
-            e.scrollIntoView({block:'center'});g('nh').textContent=(HI+1)+'/'+H.length;
           }
-          function find(){
+          function goH(i){jumpToSearchHit(i)}
+          function renderSearchDrawer(){
+            var list=isMultiVol?ALL_H:H;
+            var box=g('srchList');box.innerHTML='';
+            g('srchTitle').textContent='نتائج البحث ('+list.length+')';
+            if(!list.length)return;
+            list.forEach(function(item,idx){
+              var c=document.createElement('div');
+              c.className='list-item';
+              c.style.cssText='flex-direction:column;align-items:stretch;border-radius:18px;padding:12px 14px;cursor:pointer';
+              var meta=document.createElement('div');
+              meta.style.cssText='font-size:13px;font-weight:700;color:var(--ac);font-family:system-ui,sans-serif;margin-bottom:4px';
+              meta.textContent=(isMultiVol?('الجزء '+item.vol+' · '):'')+'ص '+(item.pLabel||item.page.replace('p',''));
+              var snip=document.createElement('div');
+              snip.style.cssText='font-size:16px;line-height:1.6;color:var(--fg)';
+              snip.innerHTML=item.snipHtml||'';
+              c.appendChild(meta);c.appendChild(snip);
+              c.onclick=function(){
+                g('srchBg').classList.remove('open');
+                window.__fromBookSearch=true;
+                jumpToSearchHit(idx);
+              };
+              box.appendChild(c);
+            });
+            g('srchBg').classList.add('open');
+          }
+          function find(openList){
             clr();
             var q=nz(g('q').value.trim());
             if(q.length<2)return;
             if(isMultiVol){
               volTpls.forEach(function(tpl){
+                if(ALL_H.length>=80)return;
                 var v=+tpl.dataset.vol;
                 var els=tpl.content.querySelectorAll('.mt,.rub,.bayt,.ep');
                 for(var k=0;k<els.length;k++){
-                  if(nz(els[k].textContent).indexOf(q)>=0){
+                  if(ALL_H.length>=80)break;
+                  var pt=els[k].textContent.replace(/\s+/g,' ').trim();
+                  var sh=mapNormMatch(pt,q);
+                  if(sh){
                     var lf=els[k].closest('.leaf');
-                    ALL_H.push({vol:v,idx:k,page:lf?lf.id:'p1'});
+                    ALL_H.push({vol:v,idx:k,page:lf?lf.id:'p1',pLabel:(lf&&lf.dataset&&lf.dataset.plabel)||'',snipHtml:sh});
                   }
                 }
               });
               g('nh').textContent=ALL_H.length?('1/'+ALL_H.length):'0';
-              if(ALL_H.length) goH(0);
+              if(ALL_H.length && openList!==false) renderSearchDrawer();
               return;
             }
-            IX.forEach(function(o){if(o.t.indexOf(q)>=0){o.e.classList.add('hit');H.push(o)}});
+            for(var i=0;i<IX.length;i++){
+              if(H.length>=80)break;
+              var pt=IX[i].e.textContent.replace(/\s+/g,' ').trim();
+              var sh=mapNormMatch(pt,q);
+              if(sh){
+                var lf=IX[i].e.closest('.leaf');
+                H.push({e:IX[i].e,page:lf?lf.id:'p1',pLabel:(lf&&lf.dataset&&lf.dataset.plabel)||'',snipHtml:sh});
+              }
+            }
             g('nh').textContent=H.length?('1/'+H.length):'0';
-            if(H.length)goH(0);
+            if(H.length && openList!==false) renderSearchDrawer();
           }
-          var tm=null;g('q').oninput=function(){clearTimeout(tm);tm=setTimeout(find,240)};
-          g('q').onkeydown=function(e){if(e.key==='Enter'){e.preventDefault();find()}};
+          g('closeSrch').onclick=function(){g('srchBg').classList.remove('open')};
+          g('srchBg').onclick=function(e){if(e.target===this)this.classList.remove('open')};
+          g('srchListBtn').onclick=function(){
+            var list=isMultiVol?ALL_H:H;
+            if(list.length) renderSearchDrawer();
+            else find(true);
+          };
+          var tm=null;g('q').oninput=function(){clearTimeout(tm);tm=setTimeout(function(){find(true)},380)};
+          g('q').onkeydown=function(e){if(e.key==='Enter'){e.preventDefault();clearTimeout(tm);find(true)}};
           g('nx').onclick=function(){goH(HI+1)};g('pv').onclick=function(){goH(HI-1)};
 
           function selectedWithMasdar(withSrc, withLink){
@@ -3161,9 +3232,11 @@ jobs:
           });
 
           window.appGoBack=function(){
+            if(g('srchBg').classList.contains('open')){g('srchBg').classList.remove('open');return true}
             if(g('sheetBg').classList.contains('open')){g('sheetBg').classList.remove('open');return true}
             if(g('favBg').classList.contains('open')){g('favBg').classList.remove('open');return true}
             if(g('histBg').classList.contains('open')){g('histBg').classList.remove('open');return true}
+            if(window.__fromBookSearch){window.__fromBookSearch=false;g('srchBg').classList.add('open');return true}
             if(g('searchbar').classList.contains('open')){g('searchbar').classList.remove('open');g('btnSearch').classList.remove('on');return true}
             if(returnFromNote())return true;
             if(window.__fromGlobalSearch){window.__fromGlobalSearch=false;return false}
