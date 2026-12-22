@@ -158,6 +158,8 @@ jobs:
           import android.os.Environment
           import android.os.IBinder
           import android.provider.MediaStore
+          import org.json.JSONArray
+          import org.json.JSONObject
           import org.jsoup.Jsoup
           import org.jsoup.nodes.Document
           import org.jsoup.nodes.Element
@@ -175,9 +177,12 @@ jobs:
                   private const val NOTIF_ID = 101
                   private const val DONE_NOTIF_ID = 102
                   private const val ACTION_START = "app.libri.ACTION_START"
+                  private const val ACTION_RESUME = "app.libri.ACTION_RESUME"
                   private const val ACTION_CANCEL = "app.libri.ACTION_CANCEL"
                   private const val EXTRA_IDS = "ids"
                   private const val EXTRA_MERGE = "merge"
+                  private const val PENDING_JSON = "pending_download.json"
+                  private const val PENDING_TMP = "pending_merged.tmp"
 
                   @Volatile var isRunning = false
                   @Volatile var lastStatus = ""
@@ -191,6 +196,15 @@ jobs:
                           putExtra(EXTRA_IDS, ids.toIntArray())
                           putExtra(EXTRA_MERGE, merge)
                       }
+                      if (Build.VERSION.SDK_INT >= 26) {
+                          ctx.startForegroundService(i)
+                      } else {
+                          ctx.startService(i)
+                      }
+                  }
+
+                  fun resume(ctx: Context) {
+                      val i = Intent(ctx, DownloadService::class.java).apply { action = ACTION_RESUME }
                       if (Build.VERSION.SDK_INT >= 26) {
                           ctx.startForegroundService(i)
                       } else {
@@ -219,10 +233,26 @@ jobs:
                       notifyState(true, lastProgress, lastStatus, null, forceNotif = true)
                       return START_NOT_STICKY
                   }
-                  val ids = intent?.getIntArrayExtra(EXTRA_IDS)?.toList().orEmpty()
-                  val merge = intent?.getBooleanExtra(EXTRA_MERGE, false) ?: false
-                  if (ids.isEmpty() || isRunning) {
-                      if (!isRunning) stopSelf()
+                  if (isRunning) return START_NOT_STICKY
+
+                  val isResume = intent?.action == ACTION_RESUME
+                  var ids = intent?.getIntArrayExtra(EXTRA_IDS)?.toList().orEmpty()
+                  var merge = intent?.getBooleanExtra(EXTRA_MERGE, false) ?: false
+                  if (isResume) {
+                      val pf = File(filesDir, PENDING_JSON)
+                      if (!pf.exists()) {
+                          stopSelf()
+                          return START_NOT_STICKY
+                      }
+                      runCatching {
+                          val jo = JSONObject(pf.readText())
+                          val arr = jo.getJSONArray("ids")
+                          ids = (0 until arr.length()).map { arr.getInt(it) }
+                          merge = jo.optBoolean("merge", false)
+                      }
+                  }
+                  if (ids.isEmpty()) {
+                      stopSelf()
                       return START_NOT_STICKY
                   }
 
@@ -230,7 +260,9 @@ jobs:
                   cancelFlag.set(false)
                   isRunning = true
                   lastProgress = 0
-                  lastStatus = if (ids.size == 1) {
+                  lastStatus = if (isResume) {
+                      "Возобновляю загрузку…"
+                  } else if (ids.size == 1) {
                       "Получаю оглавление книги ${ids[0]}…"
                   } else {
                       "Очередь из ${ids.size} томов…"
@@ -244,7 +276,7 @@ jobs:
                   }
                   listener?.invoke(true, 0, lastStatus, null)
 
-                  worker = Thread { runDownload(ids, merge) }.also { it.start() }
+                  worker = Thread { runDownload(ids, merge, isResume) }.also { it.start() }
                   return START_NOT_STICKY
               }
 
@@ -346,10 +378,11 @@ jobs:
                   nm.notify(DONE_NOTIF_ID, notif)
               }
 
-              private fun runDownload(ids: List<Int>, mergeMode: Boolean) {
+              private fun runDownload(ids: List<Int>, mergeMode: Boolean, isResume: Boolean) {
                   var lastSaved: File? = null
-                  var doneCount = 0
-                  val mergedLeaves = StringBuilder()
+                  val doneIds = linkedSetOf<Int>()
+                  val tmpFile = File(filesDir, PENDING_TMP)
+                  val pendingFile = File(filesDir, PENDING_JSON)
                   var mergedTitle = ""
                   var mergedAuthor = ""
                   var mergedPages = 0
@@ -357,9 +390,43 @@ jobs:
                   var finalMsg = ""
                   var openFile: File? = null
 
+                  if (isResume && pendingFile.exists()) {
+                      runCatching {
+                          val jo = JSONObject(pendingFile.readText())
+                          val dArr = jo.optJSONArray("doneIds")
+                          if (dArr != null) {
+                              for (k in 0 until dArr.length()) doneIds.add(dArr.getInt(k))
+                          }
+                          mergedTitle = jo.optString("title", "")
+                          mergedAuthor = jo.optString("author", "")
+                          mergedPages = jo.optInt("mergedPages", 0)
+                          exportFolder = jo.optString("exportFolder", "Libri")
+                      }
+                  } else {
+                      tmpFile.delete()
+                  }
+
+                  fun savePending(err: String) {
+                      runCatching {
+                          val jo = JSONObject().apply {
+                              put("ids", JSONArray(ids))
+                              put("doneIds", JSONArray(doneIds.toList()))
+                              put("merge", mergeMode)
+                              put("title", mergedTitle)
+                              put("author", mergedAuthor)
+                              put("mergedPages", mergedPages)
+                              put("exportFolder", exportFolder)
+                              put("error", err)
+                          }
+                          pendingFile.writeText(jo.toString())
+                      }
+                  }
+
+                  savePending("")
                   try {
                       for ((idx, id) in ids.withIndex()) {
                           if (cancelFlag.get()) break
+                          if (id in doneIds) continue
                           val prefix = if (ids.size > 1) "[${idx + 1}/${ids.size}] " else ""
                           val book = fetchBookData(id, prefix)
                           if (cancelFlag.get() || book.body.isEmpty()) break
@@ -373,47 +440,53 @@ jobs:
                           if (mergeMode) {
                               mergedPages += book.pages
                               val vNum = idx + 1
-                              mergedLeaves.append("<template class=\"vol-tpl\" data-vol=\"$vNum\" data-title=\"")
+                              val tpl = StringBuilder("<template class=\"vol-tpl\" data-vol=\"$vNum\" data-title=\"")
                                   .append(esc(book.title)).append("\" data-pages=\"${book.pages}\">")
                                   .append(book.body)
                                   .append("</template>")
-                              doneCount++
+                                  .toString()
+                              tmpFile.appendText(tpl)
+                              doneIds.add(id)
+                              savePending("")
                           } else {
                               val html = renderBook(id.toString(), book.title, book.author, book.pages, book.body)
                               val f = File(filesDir, "book$id.html")
                               f.writeText(html)
                               saveToPublicDownloads(exportFolder, book.title, html)
                               lastSaved = f
-                              doneCount++
+                              doneIds.add(id)
+                              savePending("")
                               listener?.invoke(true, lastProgress, lastStatus, null)
                           }
                       }
-                      if (mergeMode && doneCount > 0) {
-                          val fullTitle = "$mergedTitle ($doneCount т.)"
-                          val html = renderBook("merged_${ids.first()}", fullTitle, mergedAuthor, mergedPages, mergedLeaves.toString())
-                          val f = File(filesDir, "book${ids.first()}_all.html")
-                          f.writeText(html)
-                          saveToPublicDownloads(exportFolder, "$mergedTitle 1-$doneCount", html)
-                          lastSaved = f
-                      }
-                      finalMsg = if (cancelFlag.get()) {
-                          "Отменено (скачано: $doneCount из ${ids.size})"
-                      } else if (ids.size == 1) {
-                          "Сохранено в Download/Libri/$exportFolder"
+                      if (cancelFlag.get()) {
+                          pendingFile.delete()
+                          tmpFile.delete()
+                          finalMsg = "Отменено (скачано: ${doneIds.size} из ${ids.size})"
                       } else {
-                          "Скачано $doneCount/${ids.size} → Download/Libri/$exportFolder"
-                      }
-                      if ((ids.size == 1 || mergeMode) && lastSaved != null && !cancelFlag.get()) {
-                          openFile = lastSaved
+                          if (mergeMode && doneIds.isNotEmpty() && tmpFile.exists()) {
+                              val fullTitle = "$mergedTitle (${doneIds.size} т.)"
+                              val html = renderBook("merged_${ids.first()}", fullTitle, mergedAuthor, mergedPages, tmpFile.readText())
+                              val f = File(filesDir, "book${ids.first()}_all.html")
+                              f.writeText(html)
+                              saveToPublicDownloads(exportFolder, "$mergedTitle 1-${doneIds.size}", html)
+                              lastSaved = f
+                          }
+                          pendingFile.delete()
+                          tmpFile.delete()
+                          finalMsg = if (ids.size == 1) {
+                              "Сохранено в Download/Libri/$exportFolder"
+                          } else {
+                              "Скачано ${doneIds.size}/${ids.size} → Download/Libri/$exportFolder"
+                          }
+                          if ((ids.size == 1 || mergeMode) && lastSaved != null) {
+                              openFile = lastSaved
+                          }
                       }
                   } catch (e: Exception) {
-                      if (mergeMode && doneCount > 0) {
-                          val fullTitle = "$mergedTitle ($doneCount т.)"
-                          val html = renderBook("merged_${ids.first()}", fullTitle, mergedAuthor, mergedPages, mergedLeaves.toString())
-                          File(filesDir, "book${ids.first()}_all.html").writeText(html)
-                          saveToPublicDownloads(exportFolder, "$mergedTitle 1-$doneCount", html)
-                      }
-                      finalMsg = "Ошибка (скачано $doneCount): " + (e.message ?: "сбой сети")
+                      val err = e.message ?: "сбой сети"
+                      savePending(err)
+                      finalMsg = "Ошибка (скачано ${doneIds.size}/${ids.size}): $err"
                   } finally {
                       isRunning = false
                       lastStatus = finalMsg
@@ -654,17 +727,24 @@ jobs:
                       }
                   }
                   if (!cancelFlag.get() && failedPages.isNotEmpty()) {
-                      val retryList = failedPages.sorted()
-                      for ((rIdx, p) in retryList.withIndex()) {
-                          if (cancelFlag.get()) break
-                          notifyState(true, 99, "$prefix$title\nДокачиваю ошибки: ${rIdx + 1}/${retryList.size} (ص $p)", null, forceNotif = true)
-                          Thread.sleep(300)
-                          try {
-                              pageChunks[p] = fetchPageChunk(id, p)
-                          } catch (e: InterruptedException) {
-                              throw e
-                          } catch (_: Exception) {
+                      var remaining = failedPages.sorted()
+                      for (pass in 1..2) {
+                          if (cancelFlag.get() || remaining.isEmpty()) break
+                          val stillFailed = mutableListOf<Int>()
+                          val pauseMs = if (pass == 1) 300L else 1000L
+                          for ((rIdx, p) in remaining.withIndex()) {
+                              if (cancelFlag.get()) break
+                              notifyState(true, 99, "$prefix$title\nПовтор $pass/2: ${rIdx + 1}/${remaining.size} (ص $p)", null, forceNotif = true)
+                              Thread.sleep(pauseMs)
+                              try {
+                                  pageChunks[p] = fetchPageChunk(id, p)
+                              } catch (e: InterruptedException) {
+                                  throw e
+                              } catch (_: Exception) {
+                                  stillFailed.add(p)
+                              }
                           }
+                          remaining = stillFailed
                       }
                   }
                   if (cancelFlag.get()) return BookData(title, author, 0, "")
@@ -1000,10 +1080,79 @@ jobs:
               private fun refresh() {
                   list.removeAllViews()
                   val dark = isDarkMode()
+                  val bgCol = if (dark) Color.parseColor("#000000") else Color.parseColor("#FBFAF7")
                   val surCol = if (dark) Color.parseColor("#0F1512") else Color.parseColor("#FFFFFF")
                   val fgCol = if (dark) Color.parseColor("#ECFDF5") else Color.parseColor("#1D1D1B")
                   val mutCol = if (dark) Color.parseColor("#8EA398") else Color.parseColor("#6B6A63")
                   val lineCol = if (dark) Color.parseColor("#1E2D26") else Color.parseColor("#DCD8CC")
+                  val emerald = Color.parseColor("#10B981")
+
+                  val pendingFile = File(filesDir, "pending_download.json")
+                  if (!DownloadService.isRunning && pendingFile.exists()) {
+                      runCatching {
+                          val jo = JSONObject(pendingFile.readText())
+                          val idsArr = jo.getJSONArray("ids")
+                          val doneArr = jo.optJSONArray("doneIds")
+                          val totalV = idsArr.length()
+                          val doneV = doneArr?.length() ?: 0
+                          val pTitle = jo.optString("title", "").ifEmpty {
+                              if (totalV > 0) "Книга ${idsArr.getInt(0)}" else "Загрузка"
+                          }
+                          val pErr = jo.optString("error", "")
+
+                          val pCard = LinearLayout(this).apply {
+                              orientation = LinearLayout.VERTICAL
+                              setPadding(dp(14), dp(12), dp(14), dp(12))
+                              background = pillBg(surCol, 16, Color.parseColor("#F59E0B"))
+                              layoutParams = LinearLayout.LayoutParams(
+                                  LinearLayout.LayoutParams.MATCH_PARENT,
+                                  LinearLayout.LayoutParams.WRAP_CONTENT
+                              ).apply { bottomMargin = dp(10) }
+                          }
+                          val pHead = TextView(this).apply {
+                              text = "⚠ Незавершённая загрузка: $pTitle"
+                              textSize = 14f
+                              setTextColor(fgCol)
+                          }
+                          val pSub = TextView(this).apply {
+                              text = "Томов: $doneV / $totalV" + if (pErr.isNotEmpty()) " · $pErr" else " · прервано"
+                              textSize = 12f
+                              setTextColor(mutCol)
+                              setPadding(0, dp(2), 0, dp(8))
+                          }
+                          val pBtns = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+                          val btnRes = Button(this).apply {
+                              text = "Продолжить"
+                              isAllCaps = false
+                              textSize = 13f
+                              setTextColor(Color.parseColor("#042016"))
+                              background = pillBg(emerald, 20)
+                              layoutParams = LinearLayout.LayoutParams(0, dp(36), 1f)
+                              setOnClickListener {
+                                  applyDownloadState(true, 0, "Возобновляю загрузку…")
+                                  DownloadService.resume(this@MainActivity)
+                              }
+                          }
+                          val btnDrop = Button(this).apply {
+                              text = "✕"
+                              textSize = 13f
+                              setTextColor(mutCol)
+                              background = pillBg(bgCol, 20, lineCol)
+                              layoutParams = LinearLayout.LayoutParams(dp(40), dp(36)).apply { marginStart = dp(8) }
+                              setOnClickListener {
+                                  pendingFile.delete()
+                                  File(filesDir, "pending_merged.tmp").delete()
+                                  refresh()
+                              }
+                          }
+                          pBtns.addView(btnRes)
+                          pBtns.addView(btnDrop)
+                          pCard.addView(pHead)
+                          pCard.addView(pSub)
+                          pCard.addView(pBtns)
+                          list.addView(pCard)
+                      }
+                  }
 
                   val pinned = getSharedPreferences("libri_pins", MODE_PRIVATE)
                       .getStringSet("pinned", emptySet()).orEmpty()
