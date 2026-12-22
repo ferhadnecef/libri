@@ -2607,9 +2607,10 @@ jobs:
             --fs:20px;--lh:1.95;--wd:740px;--align:right;
             --ff:'LibriBook','Amiri','Noto Naskh Arabic',serif;
             --bg:#fbfaf7;--fg:#1d1d1b;--mut:#6b6a63;--ac:#10b981;--ac-soft:rgba(16,185,129,.12);
-            --line:#dcd8cc;--sur:#f2efe7;--card:#ffffff;--pill-on:#111827;--hl:#fde68a;
+            --line:#dcd8cc;--sur:#f2efe7;--card:#ffffff;--pill-on:#111827;--hl:#fde68a;--hl-bg:rgba(253,224,71,.42);
           }
-          html[data-theme="dark"],html[data-theme="amoled"],html[data-theme="glass"]{color-scheme:dark}
+          html[data-theme="dark"],html[data-theme="amoled"],html[data-theme="glass"]{color-scheme:dark;--hl-bg:rgba(250,204,21,.26)}
+          .hl-mark{background:var(--hl-bg);color:inherit;border-radius:4px;padding:0 2px}
           html[data-theme="dark"]{
             --bg:#0d1210;--fg:#e6ece9;--mut:#8ea398;--ac:#34d399;--ac-soft:rgba(52,211,153,.14);
             --line:#1f2c26;--sur:#141d19;--card:#101714;--pill-on:#060908;--hl:#4a3c10;
@@ -2745,7 +2746,7 @@ jobs:
 
           <div class="sel-bar" id="selBar">
             <button class="pr" id="copyMasdar">نسخ مع المصدر</button>
-            <button id="copyPlain">نسخ</button>
+            <button id="hlToggle">تظليل</button>
             <button id="shareMasdar">مشاركة</button>
             <button id="shareLink">مشاركة مع الرابط</button>
           </div>
@@ -2823,7 +2824,7 @@ jobs:
 
           <script>
           var BID='__BOOK_ID__', BTITLE='__TITLE__', BAUTH='__AUTHOR__', BVOL='__VOL_LABEL__';
-          var K='libri_prefs_v3', PK='libri_pos_'+BID, FK='libri_fav_'+BID, HK='libri_hist_'+BID;
+          var K='libri_prefs_v3', PK='libri_pos_'+BID, FK='libri_fav_'+BID, HK='libri_hist_'+BID, HLK='libri_hl_'+BID;
           var D={theme:'auto',fs:20,lh:1.95,wd:740,align:'right',font:'naskh',tash:true};
           var S=Object.assign({},D);
           try{Object.assign(S,JSON.parse(localStorage.getItem(K)||'{}'))}catch(e){}
@@ -2855,7 +2856,33 @@ jobs:
 
           var volTpls=[].slice.call(document.querySelectorAll('.vol-tpl'));
           var isMultiVol=volTpls.length>0, curVol=isMultiVol?0:1, ORIG=[];
-          function applyTash(){ORIG.forEach(function(p){p[0].innerHTML=S.tash?p[1]:p[1].replace(/[\u064B-\u065F\u0670]/g,'')})}
+          function applyHighlights(){
+            var arr=[];try{arr=JSON.parse(localStorage.getItem(HLK)||'[]')}catch(e){}
+            if(!arr.length)return;
+            var expectedV=isMultiVol?(curVol||1):0;
+            arr.forEach(function(item){
+              if(+item.v!==expectedV)return;
+              var lf=document.getElementById(item.p);if(!lf)return;
+              var els=lf.querySelectorAll('.mt,.rub,.bayt span,.ep');
+              var target=item.t;if(!target)return;
+              for(var i=0;i<els.length;i++){
+                var w=document.createTreeWalker(els[i],NodeFilter.SHOW_TEXT,null,false);
+                var n,done=false;
+                while((n=w.nextNode())){
+                  if(n.parentElement && n.parentElement.classList.contains('hl-mark'))continue;
+                  var pos=n.nodeValue.indexOf(target);
+                  if(pos>=0){
+                    var rng=document.createRange();
+                    rng.setStart(n,pos);rng.setEnd(n,pos+target.length);
+                    var mk=document.createElement('mark');mk.className='hl-mark';
+                    rng.surroundContents(mk);done=true;break;
+                  }
+                }
+                if(done)break;
+              }
+            });
+          }
+          function applyTash(){ORIG.forEach(function(p){p[0].innerHTML=S.tash?p[1]:p[1].replace(/[\u064B-\u065F\u0670]/g,'')});applyHighlights()}
           function indexCurrentArea(){
             ORIG=[];
             g('readArea').querySelectorAll('.mt,.rub,.bayt span,.ep').forEach(function(el){ORIG.push([el,el.innerHTML])});
@@ -3162,9 +3189,20 @@ jobs:
             }
             return out;
           }
+          function selInHighlight(){
+            var sel=window.getSelection();
+            if(!sel || !sel.rangeCount)return null;
+            var r=sel.getRangeAt(0);
+            var marks=g('readArea').querySelectorAll('.hl-mark');
+            for(var i=0;i<marks.length;i++){
+              if(r.intersectsNode(marks[i]))return marks[i];
+            }
+            return null;
+          }
           document.addEventListener('selectionchange',function(){
             var txt=window.getSelection()?window.getSelection().toString().trim():'';
             g('selBar').classList.toggle('show',txt.length>0);
+            if(txt.length>0) g('hlToggle').textContent=selInHighlight()?'إزالة التظليل':'تظليل';
           });
           function copyAny(t,msg){
             if(!t)return;
@@ -3179,7 +3217,27 @@ jobs:
             document.body.appendChild(ta);ta.select();try{document.execCommand('copy');toast(msg)}catch(e){}document.body.removeChild(ta);
           }
           g('copyMasdar').onclick=function(){copyAny(selectedWithMasdar(true,false),'تم النسخ مع المصدر')};
-          g('copyPlain').onclick=function(){copyAny(selectedWithMasdar(false,false),'تم النسخ')};
+          g('hlToggle').onclick=function(){
+            var sel=window.getSelection();
+            var txt=sel?sel.toString().trim():'';
+            if(!txt)return;
+            var node=sel.anchorNode;if(node && node.nodeType===3)node=node.parentElement;
+            var leaf=node?node.closest('.leaf'):null;
+            var pId=leaf?leaf.id:currentPageLabel();
+            var v=isMultiVol?(curVol||1):0;
+            var arr=[];try{arr=JSON.parse(localStorage.getItem(HLK)||'[]')}catch(e){}
+            var hitMark=selInHighlight();
+            if(hitMark){
+              var mt=hitMark.textContent.trim();
+              arr=arr.filter(function(it){return !(it.p===pId && +it.v===+v && (it.t===mt || it.t===txt || mt.indexOf(it.t)>=0 || it.t.indexOf(txt)>=0))});
+              try{localStorage.setItem(HLK,JSON.stringify(arr))}catch(e){}
+              applyTash();sel.removeAllRanges();toast('تمت إزالة التظليل');
+            }else{
+              arr.push({v:v,p:pId,t:txt});
+              try{localStorage.setItem(HLK,JSON.stringify(arr))}catch(e){}
+              applyHighlights();sel.removeAllRanges();toast('تم التظليل');
+            }
+          };
           function shareTextAny(t){
             if(!t)return;
             if(window.LibriNative){window.LibriNative.shareText(t)}
