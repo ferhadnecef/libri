@@ -609,8 +609,15 @@ jobs:
               private fun buildBook(id: Int): String {
                   val first = fetch("https://ablibrary.net/book_content/b/$id/1?lang=en")
                   val d0 = Jsoup.parse(first)
-                  val title = d0.selectFirst("meta[itemprop=headline]")?.attr("content")
-                      ?.replace(Regex("\\s*—\\s*Page.*$"), "") ?: "كتاب $id"
+                  val rawTitle = d0.selectFirst("meta[property=og:title]")?.attr("content")
+                      ?: d0.title().takeIf { it.isNotBlank() }
+                      ?: d0.selectFirst("meta[itemprop=headline]")?.attr("content")
+                      ?: "كتاب $id"
+                  val title = rawTitle
+                      .replace(Regex("\\s*—\\s*Page.*$"), "")
+                      .replace(Regex("\\s*\\|.*$"), "")
+                      .trim()
+                      .ifEmpty { "كتاب $id" }
                   val author = d0.selectFirst("meta[itemprop=author]")?.attr("content") ?: ""
                   val total = Regex("(\\d+)\\s*total pages").find(d0.text())
                       ?.groupValues?.get(1)?.toInt() ?: 1
@@ -620,7 +627,7 @@ jobs:
                       val pct = ((p * 100) / total.coerceAtLeast(1)).coerceIn(0, 100)
                       runOnUiThread {
                           progress.progress = pct
-                          status.text = "Скачиваю книгу $id: $p / $total ($pct%)"
+                          status.text = "$title\nСкачиваю: $p / $total ($pct%)"
                       }
                       val doc = Jsoup.parse(fetch("https://ablibrary.net/book_content/b/$id/$p?lang=en"))
                       val bl = extract(doc)
