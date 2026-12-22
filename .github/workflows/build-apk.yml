@@ -2990,6 +2990,10 @@ jobs:
           #toast.show{opacity:1}
           .fn-back{position:fixed;bottom:22px;left:50%;transform:translateX(-50%);z-index:25;display:none;align-items:center;gap:6px;padding:10px 18px;border-radius:99px;border:1px solid var(--ac);background:var(--card);color:var(--ac);font-family:system-ui,sans-serif;font-size:13px;font-weight:700;box-shadow:0 10px 28px rgba(0,0,0,.35);cursor:pointer}
           .top-btn{position:fixed;right:16px;bottom:22px;z-index:24;width:42px;height:42px;border-radius:99px;border:1px solid var(--line);background:var(--card);color:var(--ac);font-size:18px;font-weight:700;display:none;align-items:center;justify-content:center;box-shadow:0 6px 20px rgba(0,0,0,.28);cursor:pointer;opacity:.92}
+          .page-pill{position:fixed;left:50%;bottom:22px;transform:translateX(-50%);z-index:22;display:none;align-items:center;gap:6px;padding:8px 14px;border-radius:99px;border:1px solid var(--line);background:var(--card);color:var(--fg);font-family:system-ui,sans-serif;font-size:12px;font-weight:700;box-shadow:0 6px 20px rgba(0,0,0,.28);white-space:nowrap;pointer-events:none;opacity:.94}
+          .page-pill .pc{color:var(--ac)}
+          .page-pill .pt{color:var(--mut);font-weight:600}
+          html[data-theme="glass"] .page-pill{background:rgba(16,22,19,.80);backdrop-filter:blur(24px);-webkit-backdrop-filter:blur(24px)}
           </style></head><body>
           <div class="appbar" id="appbar">
             <button class="ibtn" id="backLib" title="Библиотека">←</button>
@@ -3096,6 +3100,7 @@ jobs:
               <div id="srchList" style="max-width:740px;margin:0 auto"></div>
             </div>
           </div>
+          <div class="page-pill" id="pagePill"></div>
           <button class="fn-back" id="fnBackBtn">↩ العودة للنص</button>
           <button class="top-btn" id="topBtn" title="В начало">↑</button>
 
@@ -3175,6 +3180,7 @@ jobs:
               g('ttlBtn').textContent=BTITLE;
             }
             scrollTo(0,0);
+            updatePagePill();
           }
 
           function openVolume(vNum, scrollYTarget, pageId){
@@ -3198,6 +3204,7 @@ jobs:
             if(pageId){var el=document.getElementById(pageId);if(el)el.scrollIntoView()}
             else if(scrollYTarget>0) setTimeout(function(){scrollTo(0,scrollYTarget)},50);
             else scrollTo(0,0);
+            updatePagePill();
           }
 
           if(isMultiVol){
@@ -3211,6 +3218,7 @@ jobs:
             });
           } else {
             indexCurrentArea();
+            updatePagePill();
           }
 
           function currentPageLabel(){
@@ -3220,6 +3228,19 @@ jobs:
               if(r.top<=mid) best=leaves[i].id||best;
             }
             return best;
+          }
+
+          function updatePagePill(){
+            var pill=g('pagePill');
+            if(!pill)return;
+            if(isMultiVol && curVol===0){pill.style.display='none';return}
+            var leaves=g('readArea').querySelectorAll('.leaf');
+            if(!leaves.length){pill.style.display='none';return}
+            var curNum=currentPageLabel().replace('p','');
+            var lastId=leaves[leaves.length-1].id||'';
+            var totNum=(lastId.indexOf('p')===0?lastId.replace('p',''):'')||String(leaves.length);
+            pill.innerHTML='<span class="pc">ص '+curNum+'</span><span class="pt">/ '+totNum+'</span>';
+            pill.style.display='inline-flex';
           }
 
           function loadArr(k){try{var a=JSON.parse(localStorage.getItem(k)||'[]');return Array.isArray(a)?a:[]}catch(e){return[]}}
@@ -3532,6 +3553,7 @@ jobs:
             else if(y<lastY-14 || y<=60) bar.classList.remove('hide');
             lastY=y;
             if(!isMultiVol || curVol>0){
+              updatePagePill();
               try{localStorage.setItem(PK,JSON.stringify({vol:curVol,y:y,p:currentPageLabel()}))}catch(e){}
               clearTimeout(histTm);
               histTm=setTimeout(function(){recordHistory(curVol,currentPageLabel(),isMultiVol?('الجزء '+curVol):BTITLE)},1200);
