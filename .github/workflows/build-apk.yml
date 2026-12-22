@@ -212,7 +212,7 @@ jobs:
               val appendMode get() = t("Добавить в существующий файл", "Mövcud fayla əlavə et", "إضافة إلى ملف موجود")
               val pickTargetFile get() = t("Выберите файл для добавления", "Əlavə etmək üçün fayl seçin", "اختر ملفاً للإضافة إليه")
               val noFilesToAppend get() = t("Нет сохранённых файлов для добавления", "Əlavə etmək üçün fayl yoxdur", "لا توجد ملفات محفوظة للإضافة إليها")
-              val actShare get() = t("Поделиться", "Paylaş", "مشاركة")
+              val actShare get() = t("Отправить", "Göndər", "إرسال")
               val actFav get() = t("Избранное", "Seçilmişlər", "المفضلة")
               val actDelete get() = t("Удалить", "Sil", "حذف")
               val searchInBooks get() = t("Поиск в книгах", "Kitablarda axtar", "بحث في الكتب")
@@ -972,9 +972,22 @@ jobs:
 
               private fun resolve(uri: Uri): File? {
                   val ctx = context ?: return null
-                  val name = uri.lastPathSegment ?: return null
+                  val name = uri.pathSegments.firstOrNull() ?: return null
                   val f = File(ctx.filesDir, name)
                   return if (f.parentFile == ctx.filesDir && f.exists()) f else null
+              }
+
+              private fun displayFileName(uri: Uri, f: File): String {
+                  val seg = if (uri.pathSegments.size >= 2) uri.lastPathSegment else null
+                  if (!seg.isNullOrBlank()) return seg
+                  val title = runCatching {
+                      f.bufferedReader().use { br ->
+                          val buf = CharArray(2048)
+                          val n = br.read(buf)
+                          if (n > 0) Regex("<title>(.*?)</title>").find(String(buf, 0, n))?.groupValues?.get(1)?.trim() else null
+                      }
+                  }.getOrNull()?.replace(Regex("[\\\\/:*?\"<>|]"), "_")?.trim()?.takeIf { it.isNotEmpty() }
+                  return (title ?: f.nameWithoutExtension) + ".html"
               }
 
               override fun query(
@@ -989,7 +1002,7 @@ jobs:
                   val cur = MatrixCursor(cols, 1)
                   cur.addRow(cols.map {
                       when (it) {
-                          OpenableColumns.DISPLAY_NAME -> f.name
+                          OpenableColumns.DISPLAY_NAME -> displayFileName(uri, f)
                           OpenableColumns.SIZE -> f.length()
                           else -> null
                       }
@@ -1607,7 +1620,11 @@ jobs:
                   val uris = ArrayList<Uri>()
                   for (name in selectedFiles) {
                       val f = File(filesDir, name)
-                      if (f.exists()) uris.add(Uri.parse("content://app.libri.books/${Uri.encode(name)}"))
+                      if (f.exists()) {
+                          val (ttl, _) = readBookMeta(f)
+                          val safeTitle = ttl.replace(Regex("[\\\\/:*?\"<>|]"), "_").trim().ifEmpty { f.nameWithoutExtension } + ".html"
+                          uris.add(Uri.parse("content://app.libri.books/${Uri.encode(name)}/${Uri.encode(safeTitle)}"))
+                      }
                   }
                   if (uris.isEmpty()) return
                   val i = if (uris.size == 1) {
