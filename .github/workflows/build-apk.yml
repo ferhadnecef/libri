@@ -1036,6 +1036,10 @@ jobs:
               private var pendingOpenVol = 0
               private var pendingOpenPage: String? = null
               private var pendingOpenQuery: String? = null
+              private data class SearchHit(val file: File, val vol: Int, val page: String, val label: String)
+              private var lastSearchHits: List<SearchHit> = emptyList()
+              private var lastSearchQuery: String = ""
+              private var reopenSearchOnClose = false
 
               private fun dp(v: Int): Int = TypedValue.applyDimension(
                   TypedValue.COMPLEX_UNIT_DIP, v.toFloat(), resources.displayMetrics
@@ -1249,7 +1253,7 @@ jobs:
                               val jumpJs = if (pp != null) {
                                   val qEsc = JSONObject.quote(pq ?: "")
                                   val pEsc = JSONObject.quote(pp)
-                                  "setTimeout(function(){var pv=$pv,pp=$pEsc,pq=$qEsc;if(typeof openVolume==='function'&&typeof isMultiVol!=='undefined'&&isMultiVol&&pv>0){openVolume(pv,0,pp)}else{var pe=document.getElementById(pp);if(pe)pe.scrollIntoView({block:'center'})}if(pq&&typeof nz==='function'){setTimeout(function(){var nq=nz(pq.trim());var scope=document.getElementById(pp)||document.getElementById('readArea');if(scope){var els=scope.querySelectorAll('.mt,.rub,.bayt,.ep');for(var i=0;i<els.length;i++){if(nz(els[i].textContent).indexOf(nq)>=0){els[i].classList.add('hit');els[i].scrollIntoView({block:'center'});break}}}},120)}},80);"
+                                  "setTimeout(function(){window.__fromGlobalSearch=true;var pv=$pv,pp=$pEsc,pq=$qEsc;if(typeof openVolume==='function'&&typeof isMultiVol!=='undefined'&&isMultiVol&&pv>0){openVolume(pv,0,pp)}else{var pe=document.getElementById(pp);if(pe)pe.scrollIntoView({block:'center'})}if(pq&&typeof nz==='function'){setTimeout(function(){var nq=nz(pq.trim());var scope=document.getElementById(pp)||document.getElementById('readArea');if(scope){var els=scope.querySelectorAll('.mt,.rub,.bayt,.ep');for(var i=0;i<els.length;i++){if(nz(els[i].textContent).indexOf(nq)>=0){els[i].classList.add('hit');els[i].scrollIntoView({block:'center'});break}}}},120)}},80);"
                               } else ""
                               view?.evaluateJavascript(
                                   "(function(){var s=document.createElement('style');s.textContent='.wrap{width:100%!important}';document.head.appendChild(s);if(!window.__libriW){window.__libriW=1;var oa=window.apply;if(typeof oa==='function'){window.apply=function(){oa();if(window.S&&+S.wd>=980)document.documentElement.style.setProperty('--wd','100%')};window.apply()}}$jumpJs})()",
@@ -1383,6 +1387,10 @@ jobs:
                   val dark = isDarkMode()
                   applyBars(if (dark) Color.parseColor("#000000") else Color.parseColor("#FBFAF7"), !dark)
                   refresh()
+                  if (reopenSearchOnClose && lastSearchHits.isNotEmpty()) {
+                      reopenSearchOnClose = false
+                      showSearchResultsDialog()
+                  }
               }
 
               override fun onBackPressed() {
@@ -1691,8 +1699,7 @@ jobs:
                   status.text = L.searching(query)
                   val nq = nzAr(query)
                   Thread {
-                      data class Hit(val file: File, val vol: Int, val page: String, val label: String)
-                      val hits = mutableListOf<Hit>()
+                      val hits = mutableListOf<SearchHit>()
                       val files = filesDir.listFiles().orEmpty()
                           .filter { it.name.startsWith("book") && it.name.endsWith(".html") }
                           .sortedByDescending { it.lastModified() }
@@ -1733,7 +1740,7 @@ jobs:
                                   if (volNum > 0 && !volTitle.contains("ج")) append(" · ج ").append(volNum)
                                   append(" · ص ").append(pageNum).append("\n").append(snip)
                               }
-                              hits.add(Hit(f, volNum, "p$pageNum", lbl))
+                              hits.add(SearchHit(f, volNum, "p$pageNum", lbl))
                               fileHits++
                           }
                       }
@@ -1742,19 +1749,30 @@ jobs:
                               status.text = L.nothingFound(query)
                               return@runOnUiThread
                           }
+                          lastSearchHits = hits
+                          lastSearchQuery = query
                           status.text = L.searchHitsTitle(hits.size)
-                          AlertDialog.Builder(this)
-                              .setTitle(L.searchHitsTitle(hits.size))
-                              .setItems(hits.map { it.label }.toTypedArray()) { _, which ->
-                                  val h = hits[which]
-                                  open(h.file, h.vol, h.page, query)
-                              }
-                              .show()
+                          showSearchResultsDialog()
                       }
                   }.start()
               }
 
+              private fun showSearchResultsDialog() {
+                  val hits = lastSearchHits
+                  if (hits.isEmpty()) return
+                  AlertDialog.Builder(this)
+                      .setTitle(L.searchHitsTitle(hits.size))
+                      .setItems(hits.map { it.label }.toTypedArray()) { _, which ->
+                          val h = hits[which]
+                          reopenSearchOnClose = true
+                          open(h.file, h.vol, h.page, lastSearchQuery)
+                      }
+                      .setNegativeButton(L.cancel, null)
+                      .show()
+              }
+
               private fun open(f: File, vol: Int = 0, pageId: String? = null, query: String? = null) {
+                  if (pageId == null) reopenSearchOnClose = false
                   pendingOpenVol = vol
                   pendingOpenPage = pageId
                   pendingOpenQuery = query
@@ -2569,6 +2587,7 @@ jobs:
             if(g('histBg').classList.contains('open')){g('histBg').classList.remove('open');return true}
             if(g('searchbar').classList.contains('open')){g('searchbar').classList.remove('open');g('btnSearch').classList.remove('on');return true}
             if(returnFromNote())return true;
+            if(window.__fromGlobalSearch){window.__fromGlobalSearch=false;return false}
             if(isMultiVol && curVol>0){showHome();return true}
             return false;
           };
