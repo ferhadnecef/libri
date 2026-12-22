@@ -2684,8 +2684,8 @@ jobs:
                   val bExport = ImageButton(this).apply {
                       contentDescription = L.backupExport
                       scaleType = ImageView.ScaleType.CENTER
-                      setImageDrawable(makeBarIcon(0, Color.parseColor("#042016")))
-                      background = pillBg(emerald, 20)
+                      setImageDrawable(makeBarIcon(0, fgCol))
+                      background = pillBg(surCol, 20, lineCol)
                       layoutParams = LinearLayout.LayoutParams(0, dp(40), 1f).apply { marginEnd = dp(8) }
                       setOnClickListener {
                           dlgRef.dismiss()
