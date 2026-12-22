@@ -1016,11 +1016,17 @@ jobs:
           import android.content.pm.PackageManager
           import android.content.res.Configuration
           import android.graphics.Color
+          import android.graphics.Typeface
           import android.graphics.drawable.GradientDrawable
           import android.net.Uri
           import android.os.Build
           import android.os.Bundle
+          import android.text.Spannable
+          import android.text.SpannableString
           import android.text.TextUtils
+          import android.text.style.BackgroundColorSpan
+          import android.text.style.ForegroundColorSpan
+          import android.text.style.StyleSpan
           import android.util.TypedValue
           import android.view.Gravity
           import android.view.View
@@ -1059,7 +1065,7 @@ jobs:
               private var pendingOpenVol = 0
               private var pendingOpenPage: String? = null
               private var pendingOpenQuery: String? = null
-              private data class SearchHit(val file: File, val vol: Int, val page: String, val label: String)
+              private data class SearchHit(val file: File, val vol: Int, val page: String, val label: String, val matchStart: Int = -1, val matchEnd: Int = -1)
               private var lastSearchHits: List<SearchHit> = emptyList()
               private var lastSearchQuery: String = ""
               private var reopenSearchOnClose = false
@@ -1747,19 +1753,37 @@ jobs:
                                               tIdx++
                                           }
                                           val plain = tagPat.replace(m.groupValues[2], " ").replace(Regex("\\s+"), " ").trim()
-                                          val norm = nzAr(plain)
-                                          val idx = norm.indexOf(nq)
+                                          val normChars = StringBuilder()
+                                          val mapIdx = mutableListOf<Int>()
+                                          for (ci in plain.indices) {
+                                              val ch = plain[ci]
+                                              if (ch in '\u064B'..'\u065F' || ch == '\u0670' || ch == '\u0640') continue
+                                              val mapped = when (ch) {
+                                                  'أ', 'إ', 'آ' -> 'ا'
+                                                  'ى' -> 'ي'
+                                                  else -> ch.lowercaseChar()
+                                              }
+                                              normChars.append(mapped)
+                                              mapIdx.add(ci)
+                                          }
+                                          val idx = normChars.indexOf(nq)
                                           if (idx < 0) continue
+                                          val origStart = mapIdx[idx]
+                                          var origEnd = (mapIdx[idx + nq.length - 1] + 1).coerceAtMost(plain.length)
+                                          while (origEnd < plain.length && (plain[origEnd] in '\u064B'..'\u065F' || plain[origEnd] == '\u0670')) origEnd++
                                           val pageNum = m.groupValues[1]
-                                          val from = (idx - 24).coerceAtLeast(0)
-                                          val to = (idx + nq.length + 48).coerceAtMost(plain.length)
-                                          val snip = (if (from > 0) "…" else "") + plain.substring(from, to) + (if (to < plain.length) "…" else "")
+                                          val from = (origStart - 28).coerceAtLeast(0)
+                                          val to = (origEnd + 54).coerceAtMost(plain.length)
+                                          val prefixEll = if (from > 0) "…" else ""
+                                          val snip = prefixEll + plain.substring(from, to) + (if (to < plain.length) "…" else "")
+                                          val mStart = prefixEll.length + (origStart - from)
+                                          val mEnd = (prefixEll.length + (origEnd - from)).coerceAtMost(snip.length)
                                           val lbl = buildString {
                                               append(curVolTitle)
                                               if (curVol > 0 && !curVolTitle.contains("ج")) append(" · ج ").append(curVol)
                                               append(" · ص ").append(pageNum).append("\n").append(snip)
                                           }
-                                          hits.add(SearchHit(f, curVol, "p$pageNum", lbl))
+                                          hits.add(SearchHit(f, curVol, "p$pageNum", lbl, mStart, mEnd))
                                           fileHits++
                                       }
                                       while (tIdx < tplMatches.size) {
@@ -1823,18 +1847,26 @@ jobs:
                       }
                       val metaTv = TextView(this).apply {
                           text = parts.getOrNull(0) ?: ""
-                          textSize = 12f
+                          textSize = 13f
                           setSingleLine(true)
                           ellipsize = TextUtils.TruncateAt.END
                           setTextColor(emerald)
                       }
+                      val rawSnip = parts.getOrNull(1) ?: ""
+                      val snipText = if (h.matchStart in 0 until h.matchEnd && h.matchEnd <= rawSnip.length) {
+                          SpannableString(rawSnip).apply {
+                              setSpan(BackgroundColorSpan(Color.argb(46, 16, 185, 129)), h.matchStart, h.matchEnd, Spannable.SPAN_EXCLUSIVE_EXCLUSIVE)
+                              setSpan(ForegroundColorSpan(emerald), h.matchStart, h.matchEnd, Spannable.SPAN_EXCLUSIVE_EXCLUSIVE)
+                              setSpan(StyleSpan(Typeface.BOLD), h.matchStart, h.matchEnd, Spannable.SPAN_EXCLUSIVE_EXCLUSIVE)
+                          }
+                      } else rawSnip
                       val snipTv = TextView(this).apply {
-                          text = parts.getOrNull(1) ?: ""
-                          textSize = 13.5f
-                          maxLines = 3
+                          text = snipText
+                          textSize = 15.5f
+                          maxLines = 4
                           ellipsize = TextUtils.TruncateAt.END
                           setTextColor(fgCol)
-                          setPadding(0, dp(3), 0, 0)
+                          setPadding(0, dp(4), 0, 0)
                       }
                       card.addView(metaTv)
                       card.addView(snipTv)
