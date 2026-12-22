@@ -117,6 +117,9 @@ jobs:
           <?xml version="1.0" encoding="utf-8"?>
           <manifest xmlns:android="http://schemas.android.com/apk/res/android">
             <uses-permission android:name="android.permission.INTERNET"/>
+            <uses-permission android:name="android.permission.FOREGROUND_SERVICE"/>
+            <uses-permission android:name="android.permission.FOREGROUND_SERVICE_DATA_SYNC"/>
+            <uses-permission android:name="android.permission.POST_NOTIFICATIONS"/>
             <uses-permission android:name="android.permission.WRITE_EXTERNAL_STORAGE" android:maxSdkVersion="28"/>
             <application
               android:label="Libri"
@@ -131,9 +134,528 @@ jobs:
                   <category android:name="android.intent.category.LAUNCHER"/>
                 </intent-filter>
               </activity>
+              <service
+                android:name=".DownloadService"
+                android:exported="false"
+                android:foregroundServiceType="dataSync"/>
             </application>
           </manifest>
           MANEOF
+
+          cat > app/src/main/java/app/libri/DownloadService.kt <<'SVCEOF'
+          package app.libri
+
+          import android.app.Notification
+          import android.app.NotificationChannel
+          import android.app.NotificationManager
+          import android.app.PendingIntent
+          import android.app.Service
+          import android.content.ContentValues
+          import android.content.Context
+          import android.content.Intent
+          import android.content.pm.ServiceInfo
+          import android.os.Build
+          import android.os.Environment
+          import android.os.IBinder
+          import android.provider.MediaStore
+          import org.jsoup.Jsoup
+          import org.jsoup.nodes.Document
+          import org.jsoup.nodes.Element
+          import java.io.File
+          import java.net.HttpURLConnection
+          import java.net.URL
+          import java.util.concurrent.Callable
+          import java.util.concurrent.Executors
+          import java.util.concurrent.atomic.AtomicBoolean
+          import java.util.concurrent.atomic.AtomicInteger
+
+          class DownloadService : Service() {
+              companion object {
+                  private const val CH_ID = "libri_dl"
+                  private const val NOTIF_ID = 101
+                  private const val DONE_NOTIF_ID = 102
+                  private const val ACTION_START = "app.libri.ACTION_START"
+                  private const val ACTION_CANCEL = "app.libri.ACTION_CANCEL"
+                  private const val EXTRA_IDS = "ids"
+                  private const val EXTRA_MERGE = "merge"
+
+                  @Volatile var isRunning = false
+                  @Volatile var lastStatus = ""
+                  @Volatile var lastProgress = 0
+                  @Volatile var listener: ((Boolean, Int, String, File?) -> Unit)? = null
+                  private val cancelFlag = AtomicBoolean(false)
+
+                  fun start(ctx: Context, ids: List<Int>, merge: Boolean) {
+                      val i = Intent(ctx, DownloadService::class.java).apply {
+                          action = ACTION_START
+                          putExtra(EXTRA_IDS, ids.toIntArray())
+                          putExtra(EXTRA_MERGE, merge)
+                      }
+                      if (Build.VERSION.SDK_INT >= 26) {
+                          ctx.startForegroundService(i)
+                      } else {
+                          ctx.startService(i)
+                      }
+                  }
+
+                  fun cancel(ctx: Context) {
+                      cancelFlag.set(true)
+                      if (isRunning) {
+                          val i = Intent(ctx, DownloadService::class.java).apply { action = ACTION_CANCEL }
+                          ctx.startService(i)
+                      }
+                  }
+              }
+
+              private var worker: Thread? = null
+              private var lastNotifMs = 0L
+
+              override fun onBind(intent: Intent?): IBinder? = null
+
+              override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+                  if (intent?.action == ACTION_CANCEL) {
+                      cancelFlag.set(true)
+                      lastStatus = "Отменяю…"
+                      notifyState(true, lastProgress, lastStatus, null, forceNotif = true)
+                      return START_NOT_STICKY
+                  }
+                  val ids = intent?.getIntArrayExtra(EXTRA_IDS)?.toList().orEmpty()
+                  val merge = intent?.getBooleanExtra(EXTRA_MERGE, false) ?: false
+                  if (ids.isEmpty() || isRunning) {
+                      if (!isRunning) stopSelf()
+                      return START_NOT_STICKY
+                  }
+
+                  ensureChannel()
+                  cancelFlag.set(false)
+                  isRunning = true
+                  lastProgress = 0
+                  lastStatus = if (ids.size == 1) {
+                      "Получаю оглавление книги ${ids[0]}…"
+                  } else {
+                      "Очередь из ${ids.size} томов…"
+                  }
+
+                  val initNotif = buildNotif(lastStatus, 0, true)
+                  if (Build.VERSION.SDK_INT >= 29) {
+                      startForeground(NOTIF_ID, initNotif, ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC)
+                  } else {
+                      startForeground(NOTIF_ID, initNotif)
+                  }
+                  listener?.invoke(true, 0, lastStatus, null)
+
+                  worker = Thread { runDownload(ids, merge) }.also { it.start() }
+                  return START_NOT_STICKY
+              }
+
+              private fun ensureChannel() {
+                  if (Build.VERSION.SDK_INT >= 26) {
+                      val nm = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+                      if (nm.getNotificationChannel(CH_ID) == null) {
+                          val ch = NotificationChannel(CH_ID, "Загрузка книг", NotificationManager.IMPORTANCE_LOW)
+                          ch.setShowBadge(false)
+                          nm.createNotificationChannel(ch)
+                      }
+                  }
+              }
+
+              private fun buildNotif(text: String, pct: Int, indet: Boolean): Notification {
+                  val flags = if (Build.VERSION.SDK_INT >= 23) {
+                      PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+                  } else PendingIntent.FLAG_UPDATE_CURRENT
+                  val openPi = PendingIntent.getActivity(
+                      this, 0,
+                      Intent(this, MainActivity::class.java).apply {
+                          this.flags = Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP
+                      },
+                      flags
+                  )
+                  val cancelPi = PendingIntent.getService(
+                      this, 1,
+                      Intent(this, DownloadService::class.java).apply { action = ACTION_CANCEL },
+                      flags
+                  )
+                  val b = if (Build.VERSION.SDK_INT >= 26) {
+                      Notification.Builder(this, CH_ID)
+                  } else {
+                      @Suppress("DEPRECATION")
+                      Notification.Builder(this)
+                  }
+                  val lines = text.split("\n", limit = 2)
+                  b.setSmallIcon(android.R.drawable.stat_sys_download)
+                      .setContentTitle(lines.getOrNull(0)?.ifEmpty { "Libri" } ?: "Libri")
+                      .setContentText(lines.getOrNull(1) ?: text)
+                      .setContentIntent(openPi)
+                      .setOngoing(true)
+                      .setOnlyAlertOnce(true)
+                      .setProgress(100, pct, indet)
+                  if (Build.VERSION.SDK_INT >= 23) {
+                      b.addAction(Notification.Action.Builder(null, "Отмена", cancelPi).build())
+                  } else {
+                      @Suppress("DEPRECATION")
+                      b.addAction(android.R.drawable.ic_menu_close_clear_cancel, "Отмена", cancelPi)
+                  }
+                  return b.build()
+              }
+
+              private fun notifyState(
+                  running: Boolean,
+                  pct: Int,
+                  text: String,
+                  savedFile: File?,
+                  forceNotif: Boolean = false
+              ) {
+                  lastProgress = pct
+                  lastStatus = text
+                  if (running) {
+                      val now = System.currentTimeMillis()
+                      if (forceNotif || now - lastNotifMs >= 300L) {
+                          lastNotifMs = now
+                          val nm = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+                          nm.notify(NOTIF_ID, buildNotif(text, pct, pct <= 0))
+                      }
+                  }
+                  listener?.invoke(running, pct, text, savedFile)
+              }
+
+              private fun showDoneNotif(text: String) {
+                  if (listener != null) return
+                  val flags = if (Build.VERSION.SDK_INT >= 23) {
+                      PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+                  } else PendingIntent.FLAG_UPDATE_CURRENT
+                  val openPi = PendingIntent.getActivity(
+                      this, 2,
+                      Intent(this, MainActivity::class.java).apply {
+                          this.flags = Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP
+                      },
+                      flags
+                  )
+                  val b = if (Build.VERSION.SDK_INT >= 26) {
+                      Notification.Builder(this, CH_ID)
+                  } else {
+                      @Suppress("DEPRECATION")
+                      Notification.Builder(this)
+                  }
+                  val notif = b.setSmallIcon(android.R.drawable.stat_sys_download_done)
+                      .setContentTitle("Libri")
+                      .setContentText(text)
+                      .setContentIntent(openPi)
+                      .setAutoCancel(true)
+                      .build()
+                  val nm = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+                  nm.notify(DONE_NOTIF_ID, notif)
+              }
+
+              private fun runDownload(ids: List<Int>, mergeMode: Boolean) {
+                  var lastSaved: File? = null
+                  var doneCount = 0
+                  val mergedLeaves = StringBuilder()
+                  var mergedTitle = ""
+                  var mergedAuthor = ""
+                  var mergedPages = 0
+                  var exportFolder = "Libri"
+                  var finalMsg = ""
+                  var openFile: File? = null
+
+                  try {
+                      for ((idx, id) in ids.withIndex()) {
+                          if (cancelFlag.get()) break
+                          val prefix = if (ids.size > 1) "[${idx + 1}/${ids.size}] " else ""
+                          val book = fetchBookData(id, prefix)
+                          if (cancelFlag.get() || book.body.isEmpty()) break
+                          val baseTitle = book.title.replace(Regex("\\s*Vol\\.\\s*\\d+.*$"), "").trim()
+                              .ifEmpty { book.title }
+                          if (mergedTitle.isEmpty()) {
+                              mergedTitle = baseTitle
+                              mergedAuthor = book.author
+                              exportFolder = if (ids.size > 1) "$baseTitle 1-${ids.size}" else book.title
+                          }
+                          if (mergeMode) {
+                              mergedPages += book.pages
+                              val vNum = idx + 1
+                              mergedLeaves.append("<template class=\"vol-tpl\" data-vol=\"$vNum\" data-title=\"")
+                                  .append(esc(book.title)).append("\" data-pages=\"${book.pages}\">")
+                                  .append(book.body)
+                                  .append("</template>")
+                              doneCount++
+                          } else {
+                              val html = renderBook(id.toString(), book.title, book.author, book.pages, book.body)
+                              val f = File(filesDir, "book$id.html")
+                              f.writeText(html)
+                              saveToPublicDownloads(exportFolder, book.title, html)
+                              lastSaved = f
+                              doneCount++
+                              listener?.invoke(true, lastProgress, lastStatus, null)
+                          }
+                      }
+                      if (mergeMode && doneCount > 0) {
+                          val fullTitle = "$mergedTitle ($doneCount т.)"
+                          val html = renderBook("merged_${ids.first()}", fullTitle, mergedAuthor, mergedPages, mergedLeaves.toString())
+                          val f = File(filesDir, "book${ids.first()}_all.html")
+                          f.writeText(html)
+                          saveToPublicDownloads(exportFolder, "$mergedTitle 1-$doneCount", html)
+                          lastSaved = f
+                      }
+                      finalMsg = if (cancelFlag.get()) {
+                          "Отменено (скачано: $doneCount из ${ids.size})"
+                      } else if (ids.size == 1) {
+                          "Сохранено в Download/Libri/$exportFolder"
+                      } else {
+                          "Скачано $doneCount/${ids.size} → Download/Libri/$exportFolder"
+                      }
+                      if ((ids.size == 1 || mergeMode) && lastSaved != null && !cancelFlag.get()) {
+                          openFile = lastSaved
+                      }
+                  } catch (e: Exception) {
+                      if (mergeMode && doneCount > 0) {
+                          val fullTitle = "$mergedTitle ($doneCount т.)"
+                          val html = renderBook("merged_${ids.first()}", fullTitle, mergedAuthor, mergedPages, mergedLeaves.toString())
+                          File(filesDir, "book${ids.first()}_all.html").writeText(html)
+                          saveToPublicDownloads(exportFolder, "$mergedTitle 1-$doneCount", html)
+                      }
+                      finalMsg = "Ошибка (скачано $doneCount): " + (e.message ?: "сбой сети")
+                  } finally {
+                      isRunning = false
+                      lastStatus = finalMsg
+                      if (Build.VERSION.SDK_INT >= 24) {
+                          stopForeground(STOP_FOREGROUND_REMOVE)
+                      } else {
+                          @Suppress("DEPRECATION")
+                          stopForeground(true)
+                      }
+                      if (finalMsg.isNotEmpty() && !cancelFlag.get()) {
+                          showDoneNotif(finalMsg)
+                      }
+                      listener?.invoke(false, 100, finalMsg, openFile)
+                      stopSelf()
+                  }
+              }
+
+              private fun sanitizeFileName(name: String): String =
+                  name.replace(Regex("[\\\\/:*?\"<>|]"), "_").trim().ifEmpty { "book" }
+
+              private fun saveToPublicDownloads(folderName: String, fileName: String, html: String) {
+                  val safeFolder = sanitizeFileName(folderName)
+                  val safeFile = sanitizeFileName(fileName) + ".html"
+                  runCatching {
+                      if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                          val relPath = "${Environment.DIRECTORY_DOWNLOADS}/Libri/$safeFolder"
+                          runCatching {
+                              contentResolver.delete(
+                                  MediaStore.Downloads.EXTERNAL_CONTENT_URI,
+                                  "${MediaStore.Downloads.DISPLAY_NAME}=? AND (${MediaStore.Downloads.RELATIVE_PATH}=? OR ${MediaStore.Downloads.RELATIVE_PATH}=?)",
+                                  arrayOf(safeFile, "$relPath/", relPath)
+                              )
+                          }
+                          val cv = ContentValues().apply {
+                              put(MediaStore.Downloads.DISPLAY_NAME, safeFile)
+                              put(MediaStore.Downloads.MIME_TYPE, "text/html")
+                              put(MediaStore.Downloads.RELATIVE_PATH, relPath)
+                              put(MediaStore.Downloads.IS_PENDING, 1)
+                          }
+                          val uri = contentResolver.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, cv)
+                          if (uri != null) {
+                              contentResolver.openOutputStream(uri)?.use { out ->
+                                  out.write(html.toByteArray(Charsets.UTF_8))
+                              }
+                              cv.clear()
+                              cv.put(MediaStore.Downloads.IS_PENDING, 0)
+                              contentResolver.update(uri, cv, null, null)
+                          }
+                      } else {
+                          val dir = File(
+                              Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS),
+                              "Libri/$safeFolder"
+                          )
+                          if (!dir.exists()) dir.mkdirs()
+                          File(dir, safeFile).writeText(html, Charsets.UTF_8)
+                      }
+                  }
+              }
+
+              private fun fetch(url: String): String {
+                  var lastErr: Exception? = null
+                  repeat(3) { attempt ->
+                      if (cancelFlag.get()) throw InterruptedException("Cancelled")
+                      try {
+                          val c = (URL(url).openConnection() as HttpURLConnection).apply {
+                              connectTimeout = 20000
+                              readTimeout = 20000
+                              setRequestProperty(
+                                  "User-Agent",
+                                  "Mozilla/5.0 (Linux; Android 13) AppleWebKit/537.36 Chrome/120 Mobile"
+                              )
+                          }
+                          return try {
+                              c.inputStream.bufferedReader().use { it.readText() }
+                          } finally {
+                              c.disconnect()
+                          }
+                      } catch (e: Exception) {
+                          lastErr = e
+                          if (attempt < 2) Thread.sleep(400L * (attempt + 1))
+                      }
+                  }
+                  throw lastErr ?: RuntimeException("Fetch failed")
+              }
+
+              private fun qual(el: Element): Boolean {
+                  val cl = el.classNames()
+                  return cl.contains("select-text") ||
+                      cl.contains("text-center") ||
+                      el.tagName() in listOf("h1", "h2", "h3", "h4")
+              }
+
+              private fun extract(doc: Document): List<Triple<String, String, String>> {
+                  val art = doc.getElementById("book-page-content") ?: return emptyList()
+                  val body = art.selectFirst("[itemprop=articleBody]") ?: return emptyList()
+                  val root = body.selectFirst("div[class~=imp-noto]") ?: body
+                  val out = mutableListOf<Triple<String, String, String>>()
+                  fun blocks(cont: Element, kind: String) {
+                      for (d in cont.select("[class*=mb-2]")) {
+                          if (d.parents().any { it.classNames().contains("mb-2") }) continue
+                          if (d.parents().any { it.tagName() == "nav" }) continue
+                          if (!(qual(d) || d.allElements.any { qual(it) })) continue
+                          val cls = (d.classNames() + d.allElements.flatMap { it.classNames() }).joinToString(" ")
+                          val g = if (d.selectFirst("h1,h2,h3,h4") != null) "h"
+                          else if (cls.contains("text-center")) "v" else "t"
+                          out.add(Triple(kind, g, d.wholeText()))
+                      }
+                  }
+                  for (ch in root.children()) {
+                      if (ch.tagName() == "nav") continue
+                      if (ch.tagName() == "section") {
+                          blocks(ch, ch.attr("data-abl-content").ifEmpty { "extra" })
+                      } else {
+                          blocks(ch, "matn")
+                      }
+                  }
+                  return out
+              }
+
+              private fun esc(s: String) = s.replace("&", "&amp;")
+                  .replace("<", "&lt;").replace(">", "&gt;")
+
+              private fun bodyHtml(bl: List<Triple<String, String, String>>, p: Int): String {
+                  val mt = StringBuilder()
+                  val ft = StringBuilder()
+                  for ((k, g, t) in bl) {
+                      if (k != "matn") {
+                          for (ln in t.split("\n")) {
+                              val s = ln.trim()
+                              if (s.isEmpty()) continue
+                              ft.append("<p class=\"ep\">").append(esc(s)).append("</p>")
+                          }
+                          continue
+                      }
+                      for (ln in t.split("\n")) {
+                          val s = ln.trim()
+                          if (s.isEmpty()) continue
+                          when (g) {
+                              "h" -> mt.append("<h3 class=\"rub\">").append(esc(s)).append("</h3>")
+                              "v" -> if (s.contains("*")) {
+                                  val hh = s.split("*", limit = 2)
+                                  mt.append("<div class=\"bayt\"><span>").append(esc(hh[0].trim()))
+                                      .append("</span><span>").append(esc(hh[1].trim())).append("</span></div>")
+                              } else {
+                                  mt.append("<div class=\"bayt one\"><span>").append(esc(s)).append("</span></div>")
+                              }
+                              else -> {
+                                  var x = esc(s)
+                                  x = Regex("\\(\\s*(\\d+)\\s*\\)").replace(x) {
+                                      "<a class=\"mk\" href=\"#f$p-" + it.groupValues[1] + "\">(" + it.groupValues[1] + ")</a>"
+                                  }
+                                  mt.append("<p class=\"mt\">").append(x).append("</p>")
+                              }
+                          }
+                      }
+                  }
+                  if (ft.isNotEmpty()) {
+                      mt.append("<details class=\"grp\" open><summary><i class=\"num\">حواشي</i></summary>")
+                          .append(ft).append("</details>")
+                  }
+                  return mt.toString()
+              }
+
+              private data class BookData(val title: String, val author: String, val pages: Int, val body: String)
+
+              private fun renderBook(bookId: String, title: String, author: String, total: Int, body: String): String {
+                  val tpl = assets.open("reader.html").bufferedReader().readText()
+                  return tpl.replace("__BOOK_ID__", bookId)
+                      .replace("__TITLE__", esc(title))
+                      .replace("__AUTHOR__", esc(author))
+                      .replace("__COUNT__", total.toString())
+                      .replace("__BODY__", body)
+              }
+
+              private fun fetchBookData(id: Int, prefix: String = ""): BookData {
+                  val first = fetch("https://ablibrary.net/book_content/b/$id/1?lang=en")
+                  val d0 = Jsoup.parse(first)
+                  val rawTitle = d0.selectFirst("meta[property=og:title]")?.attr("content")
+                      ?: d0.title().takeIf { it.isNotBlank() }
+                      ?: d0.selectFirst("meta[itemprop=headline]")?.attr("content")
+                      ?: "كتاب $id"
+                  val title = rawTitle
+                      .replace(Regex("\\s*—\\s*Page.*$"), "")
+                      .replace(Regex("\\s*\\|.*$"), "")
+                      .trim()
+                      .ifEmpty { "كتاب $id" }
+                  val author = d0.selectFirst("meta[itemprop=author]")?.attr("content") ?: ""
+                  val total = Regex("(\\d+)\\s*total pages").find(d0.text())
+                      ?.groupValues?.get(1)?.toInt() ?: 1
+                  val pageChunks = arrayOfNulls<String>(total + 1)
+                  val bl1 = extract(d0)
+                  pageChunks[1] = if (bl1.isNotEmpty()) {
+                      "<section class=\"leaf\" id=\"p1\"><span class=\"folio\">ص 1</span>" +
+                          bodyHtml(bl1, 1) + "</section>"
+                  } else ""
+
+                  val doneCounter = AtomicInteger(1)
+                  val initPct = (100 / total.coerceAtLeast(1)).coerceIn(0, 100)
+                  notifyState(true, initPct, "$prefix$title\nСкачиваю: 1 / $total", null, forceNotif = true)
+
+                  if (total > 1) {
+                      val pool = Executors.newFixedThreadPool(4)
+                      try {
+                          val futures = (2..total).map { p ->
+                              pool.submit(Callable {
+                                  if (cancelFlag.get()) return@Callable ""
+                                  val chunk = try {
+                                      val doc = Jsoup.parse(fetch("https://ablibrary.net/book_content/b/$id/$p?lang=en"))
+                                      val bl = extract(doc)
+                                      if (bl.isNotEmpty()) {
+                                          "<section class=\"leaf\" id=\"p$p\"><span class=\"folio\">ص $p</span>" +
+                                              bodyHtml(bl, p) + "</section>"
+                                      } else ""
+                                  } catch (e: InterruptedException) {
+                                      throw e
+                                  } catch (_: Exception) {
+                                      "<section class=\"leaf\" id=\"p$p\"><span class=\"folio\">ص $p</span><p class=\"mt\">[Ошибка загрузки ص $p]</p></section>"
+                                  }
+                                  val done = doneCounter.incrementAndGet()
+                                  val pct = ((done * 100) / total).coerceIn(0, 100)
+                                  notifyState(true, pct, "$prefix$title\nСкачиваю: $done / $total ($pct%)", null, forceNotif = (done == total))
+                                  Thread.sleep(40)
+                                  chunk
+                              })
+                          }
+                          for (idx in futures.indices) {
+                              if (cancelFlag.get()) break
+                              pageChunks[idx + 2] = futures[idx].get()
+                          }
+                      } finally {
+                          pool.shutdownNow()
+                      }
+                  }
+                  if (cancelFlag.get()) return BookData(title, author, 0, "")
+                  val leaves = StringBuilder()
+                  for (p in 1..total) {
+                      pageChunks[p]?.let { leaves.append(it) }
+                  }
+                  return BookData(title, author, total, leaves.toString())
+              }
+          }
+          SVCEOF
 
           cat > app/src/main/java/app/libri/MainActivity.kt <<'KTEOF'
           package app.libri
@@ -142,19 +664,18 @@ jobs:
           import android.app.AlertDialog
           import android.content.ClipData
           import android.content.ClipboardManager
-          import android.content.ContentValues
           import android.content.Context
           import android.content.Intent
+          import android.content.pm.PackageManager
           import android.content.res.Configuration
           import android.graphics.Color
           import android.graphics.drawable.GradientDrawable
           import android.os.Build
           import android.os.Bundle
-          import android.os.Environment
-          import android.provider.MediaStore
           import android.util.TypedValue
           import android.view.Gravity
           import android.view.View
+          import android.view.WindowManager
           import android.webkit.JavascriptInterface
           import android.webkit.ValueCallback
           import android.webkit.WebChromeClient
@@ -171,14 +692,7 @@ jobs:
           import java.io.File
           import java.net.HttpURLConnection
           import java.net.URL
-          import java.util.concurrent.Callable
-          import java.util.concurrent.Executors
-          import java.util.concurrent.atomic.AtomicBoolean
-          import java.util.concurrent.atomic.AtomicInteger
           import org.json.JSONObject
-          import org.jsoup.Jsoup
-          import org.jsoup.nodes.Document
-          import org.jsoup.nodes.Element
 
           class MainActivity : Activity() {
               private lateinit var web: WebView
@@ -190,8 +704,6 @@ jobs:
               private lateinit var btnCancel: Button
               private lateinit var cbMerge: CheckBox
               private lateinit var list: LinearLayout
-              private val cancelFlag = AtomicBoolean(false)
-              private var isDownloading = false
 
               private fun dp(v: Int): Int = TypedValue.applyDimension(
                   TypedValue.COMPLEX_UNIT_DIP, v.toFloat(), resources.displayMetrics
@@ -386,12 +898,51 @@ jobs:
                   root.addView(web)
                   setContentView(root)
 
-                  btnDownload.setOnClickListener { if (!isDownloading) go() }
+                  btnDownload.setOnClickListener { if (!DownloadService.isRunning) go() }
                   btnCancel.setOnClickListener {
-                      cancelFlag.set(true)
+                      DownloadService.cancel(this)
                       status.text = "Отменяю…"
                   }
+                  if (Build.VERSION.SDK_INT >= 33 &&
+                      checkSelfPermission(android.Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
+                  ) {
+                      requestPermissions(arrayOf(android.Manifest.permission.POST_NOTIFICATIONS), 100)
+                  }
+                  DownloadService.listener = { running, pct, text, savedFile ->
+                      runOnUiThread {
+                          applyDownloadState(running, pct, text)
+                          refresh()
+                          if (!running && savedFile != null) {
+                              open(savedFile)
+                          }
+                      }
+                  }
+                  if (DownloadService.isRunning) {
+                      applyDownloadState(true, DownloadService.lastProgress, DownloadService.lastStatus)
+                  }
                   refresh()
+              }
+
+              override fun onDestroy() {
+                  DownloadService.listener = null
+                  super.onDestroy()
+              }
+
+              private fun applyDownloadState(running: Boolean, pct: Int, text: String) {
+                  if (running) {
+                      window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+                      btnDownload.isEnabled = false
+                      btnCancel.visibility = View.VISIBLE
+                      progress.visibility = View.VISIBLE
+                      progress.progress = pct
+                      if (text.isNotEmpty()) status.text = text
+                  } else {
+                      window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+                      btnDownload.isEnabled = true
+                      btnCancel.visibility = View.GONE
+                      progress.visibility = View.GONE
+                      if (text.isNotEmpty()) status.text = text
+                  }
               }
 
               private fun closeReader() {
@@ -620,7 +1171,6 @@ jobs:
                   }
                   if (ids.size == 1) {
                       val singleId = ids[0]
-                      isDownloading = true
                       btnDownload.isEnabled = false
                       status.text = "Проверяю другие тома книги $singleId…"
                       Thread {
@@ -638,7 +1188,6 @@ jobs:
                                           startQueueDownload(listOf(singleId))
                                       }
                                       .setOnCancelListener {
-                                          isDownloading = false
                                           btnDownload.isEnabled = true
                                           status.text = "Отменено"
                                       }
@@ -653,330 +1202,10 @@ jobs:
                   }
               }
 
-              private fun sanitizeFileName(name: String): String =
-                  name.replace(Regex("[\\\\/:*?\"<>|]"), "_").trim().ifEmpty { "book" }
-
-              private fun saveToPublicDownloads(folderName: String, fileName: String, html: String) {
-                  val safeFolder = sanitizeFileName(folderName)
-                  val safeFile = sanitizeFileName(fileName) + ".html"
-                  runCatching {
-                      if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-                          val relPath = "${Environment.DIRECTORY_DOWNLOADS}/Libri/$safeFolder"
-                          runCatching {
-                              contentResolver.delete(
-                                  MediaStore.Downloads.EXTERNAL_CONTENT_URI,
-                                  "${MediaStore.Downloads.DISPLAY_NAME}=? AND (${MediaStore.Downloads.RELATIVE_PATH}=? OR ${MediaStore.Downloads.RELATIVE_PATH}=?)",
-                                  arrayOf(safeFile, "$relPath/", relPath)
-                              )
-                          }
-                          val cv = ContentValues().apply {
-                              put(MediaStore.Downloads.DISPLAY_NAME, safeFile)
-                              put(MediaStore.Downloads.MIME_TYPE, "text/html")
-                              put(MediaStore.Downloads.RELATIVE_PATH, relPath)
-                              put(MediaStore.Downloads.IS_PENDING, 1)
-                          }
-                          val uri = contentResolver.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, cv)
-                          if (uri != null) {
-                              contentResolver.openOutputStream(uri)?.use { out ->
-                                  out.write(html.toByteArray(Charsets.UTF_8))
-                              }
-                              cv.clear()
-                              cv.put(MediaStore.Downloads.IS_PENDING, 0)
-                              contentResolver.update(uri, cv, null, null)
-                          }
-                      } else {
-                          val dir = File(
-                              Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS),
-                              "Libri/$safeFolder"
-                          )
-                          if (!dir.exists()) dir.mkdirs()
-                          File(dir, safeFile).writeText(html, Charsets.UTF_8)
-                      }
-                  }
-              }
-
               private fun startQueueDownload(ids: List<Int>) {
-                  cancelFlag.set(false)
-                  isDownloading = true
-                  btnDownload.isEnabled = false
-                  btnCancel.visibility = View.VISIBLE
-                  progress.progress = 0
-                  progress.visibility = View.VISIBLE
-                  status.text = if (ids.size == 1) {
-                      "Получаю оглавление книги ${ids[0]}…"
-                  } else {
-                      "Очередь из ${ids.size} томов…"
-                  }
                   val mergeMode = cbMerge.isChecked && ids.size > 1
-                  Thread {
-                      var lastSaved: File? = null
-                      var doneCount = 0
-                      val mergedLeaves = StringBuilder()
-                      var mergedTitle = ""
-                      var mergedAuthor = ""
-                      var mergedPages = 0
-                      var exportFolder = "Libri"
-                      try {
-                          for ((idx, id) in ids.withIndex()) {
-                              if (cancelFlag.get()) break
-                              val prefix = if (ids.size > 1) "[${idx + 1}/${ids.size}] " else ""
-                              val book = fetchBookData(id, prefix)
-                              if (cancelFlag.get() || book.body.isEmpty()) break
-                              val baseTitle = book.title.replace(Regex("\\s*Vol\\.\\s*\\d+.*$"), "").trim()
-                                  .ifEmpty { book.title }
-                              if (mergedTitle.isEmpty()) {
-                                  mergedTitle = baseTitle
-                                  mergedAuthor = book.author
-                                  exportFolder = if (ids.size > 1) {
-                                      "$baseTitle 1-${ids.size}"
-                                  } else {
-                                      book.title
-                                  }
-                              }
-                              if (mergeMode) {
-                                  mergedPages += book.pages
-                                  val vNum = idx + 1
-                                  mergedLeaves.append("<template class=\"vol-tpl\" data-vol=\"$vNum\" data-title=\"")
-                                      .append(esc(book.title)).append("\" data-pages=\"${book.pages}\">")
-                                      .append(book.body)
-                                      .append("</template>")
-                                  doneCount++
-                              } else {
-                                  val html = renderBook(id.toString(), book.title, book.author, book.pages, book.body)
-                                  val f = File(filesDir, "book$id.html")
-                                  f.writeText(html)
-                                  saveToPublicDownloads(exportFolder, book.title, html)
-                                  lastSaved = f
-                                  doneCount++
-                                  runOnUiThread { refresh() }
-                              }
-                          }
-                          if (mergeMode && doneCount > 0) {
-                              val fullTitle = "$mergedTitle ($doneCount т.)"
-                              val html = renderBook("merged_${ids.first()}", fullTitle, mergedAuthor, mergedPages, mergedLeaves.toString())
-                              val f = File(filesDir, "book${ids.first()}_all.html")
-                              f.writeText(html)
-                              saveToPublicDownloads(exportFolder, "$mergedTitle 1-$doneCount", html)
-                              lastSaved = f
-                          }
-                          runOnUiThread {
-                              if (cancelFlag.get()) {
-                                  status.text = "Отменено (скачано: $doneCount из ${ids.size})"
-                              } else {
-                                  status.text = if (ids.size == 1) {
-                                      "Сохранено в Download/Libri/$exportFolder"
-                                  } else {
-                                      "Скачано $doneCount/${ids.size} → Download/Libri/$exportFolder"
-                                  }
-                              }
-                              finishDownloadUi()
-                              refresh()
-                              if ((ids.size == 1 || mergeMode) && lastSaved != null && !cancelFlag.get()) {
-                                  open(lastSaved)
-                              }
-                          }
-                      } catch (e: Exception) {
-                          if (mergeMode && doneCount > 0) {
-                              val fullTitle = "$mergedTitle ($doneCount т.)"
-                              val html = renderBook("merged_${ids.first()}", fullTitle, mergedAuthor, mergedPages, mergedLeaves.toString())
-                              File(filesDir, "book${ids.first()}_all.html").writeText(html)
-                              saveToPublicDownloads(exportFolder, "$mergedTitle 1-$doneCount", html)
-                          }
-                          runOnUiThread {
-                              status.text = "Ошибка (скачано $doneCount): " + (e.message ?: "сбой сети")
-                              finishDownloadUi()
-                              refresh()
-                          }
-                      }
-                  }.start()
-              }
-
-              private fun finishDownloadUi() {
-                  isDownloading = false
-                  btnDownload.isEnabled = true
-                  btnCancel.visibility = View.GONE
-                  progress.visibility = View.GONE
-              }
-
-              private fun fetch(url: String): String {
-                  var lastErr: Exception? = null
-                  repeat(3) { attempt ->
-                      if (cancelFlag.get()) throw InterruptedException("Cancelled")
-                      try {
-                          val c = (URL(url).openConnection() as HttpURLConnection).apply {
-                              connectTimeout = 20000
-                              readTimeout = 20000
-                              setRequestProperty(
-                                  "User-Agent",
-                                  "Mozilla/5.0 (Linux; Android 13) AppleWebKit/537.36 Chrome/120 Mobile"
-                              )
-                          }
-                          return try {
-                              c.inputStream.bufferedReader().use { it.readText() }
-                          } finally {
-                              c.disconnect()
-                          }
-                      } catch (e: Exception) {
-                          lastErr = e
-                          if (attempt < 2) Thread.sleep(400L * (attempt + 1))
-                      }
-                  }
-                  throw lastErr ?: RuntimeException("Fetch failed")
-              }
-
-              private fun qual(el: Element): Boolean {
-                  val cl = el.classNames()
-                  return cl.contains("select-text") ||
-                      cl.contains("text-center") ||
-                      el.tagName() in listOf("h1", "h2", "h3", "h4")
-              }
-
-              private fun extract(doc: Document): List<Triple<String, String, String>> {
-                  val art = doc.getElementById("book-page-content") ?: return emptyList()
-                  val body = art.selectFirst("[itemprop=articleBody]") ?: return emptyList()
-                  val root = body.selectFirst("div[class~=imp-noto]") ?: body
-                  val out = mutableListOf<Triple<String, String, String>>()
-                  fun blocks(cont: Element, kind: String) {
-                      for (d in cont.select("[class*=mb-2]")) {
-                          if (d.parents().any { it.classNames().contains("mb-2") }) continue
-                          if (d.parents().any { it.tagName() == "nav" }) continue
-                          if (!(qual(d) || d.allElements.any { qual(it) })) continue
-                          val cls = (d.classNames() + d.allElements.flatMap { it.classNames() }).joinToString(" ")
-                          val g = if (d.selectFirst("h1,h2,h3,h4") != null) "h"
-                          else if (cls.contains("text-center")) "v" else "t"
-                          out.add(Triple(kind, g, d.wholeText()))
-                      }
-                  }
-                  for (ch in root.children()) {
-                      if (ch.tagName() == "nav") continue
-                      if (ch.tagName() == "section") {
-                          blocks(ch, ch.attr("data-abl-content").ifEmpty { "extra" })
-                      } else {
-                          blocks(ch, "matn")
-                      }
-                  }
-                  return out
-              }
-
-              private fun esc(s: String) = s.replace("&", "&amp;")
-                  .replace("<", "&lt;").replace(">", "&gt;")
-
-              private fun bodyHtml(bl: List<Triple<String, String, String>>, p: Int): String {
-                  val mt = StringBuilder()
-                  val ft = StringBuilder()
-                  for ((k, g, t) in bl) {
-                      if (k != "matn") {
-                          for (ln in t.split("\n")) {
-                              val s = ln.trim()
-                              if (s.isEmpty()) continue
-                              ft.append("<p class=\"ep\">").append(esc(s)).append("</p>")
-                          }
-                          continue
-                      }
-                      for (ln in t.split("\n")) {
-                          val s = ln.trim()
-                          if (s.isEmpty()) continue
-                          when (g) {
-                              "h" -> mt.append("<h3 class=\"rub\">").append(esc(s)).append("</h3>")
-                              "v" -> if (s.contains("*")) {
-                                  val hh = s.split("*", limit = 2)
-                                  mt.append("<div class=\"bayt\"><span>").append(esc(hh[0].trim()))
-                                      .append("</span><span>").append(esc(hh[1].trim())).append("</span></div>")
-                              } else {
-                                  mt.append("<div class=\"bayt one\"><span>").append(esc(s)).append("</span></div>")
-                              }
-                              else -> {
-                                  var x = esc(s)
-                                  x = Regex("\\(\\s*(\\d+)\\s*\\)").replace(x) {
-                                      "<a class=\"mk\" href=\"#f$p-" + it.groupValues[1] + "\">(" + it.groupValues[1] + ")</a>"
-                                  }
-                                  mt.append("<p class=\"mt\">").append(x).append("</p>")
-                              }
-                          }
-                      }
-                  }
-                  if (ft.isNotEmpty()) {
-                      mt.append("<details class=\"grp\" open><summary><i class=\"num\">حواشي</i></summary>")
-                          .append(ft).append("</details>")
-                  }
-                  return mt.toString()
-              }
-
-              private data class BookData(val title: String, val author: String, val pages: Int, val body: String)
-
-              private fun renderBook(bookId: String, title: String, author: String, total: Int, body: String): String {
-                  val tpl = assets.open("reader.html").bufferedReader().readText()
-                  return tpl.replace("__BOOK_ID__", bookId)
-                      .replace("__TITLE__", esc(title))
-                      .replace("__AUTHOR__", esc(author))
-                      .replace("__COUNT__", total.toString())
-                      .replace("__BODY__", body)
-              }
-
-              private fun fetchBookData(id: Int, prefix: String = ""): BookData {
-                  val first = fetch("https://ablibrary.net/book_content/b/$id/1?lang=en")
-                  val d0 = Jsoup.parse(first)
-                  val rawTitle = d0.selectFirst("meta[property=og:title]")?.attr("content")
-                      ?: d0.title().takeIf { it.isNotBlank() }
-                      ?: d0.selectFirst("meta[itemprop=headline]")?.attr("content")
-                      ?: "كتاب $id"
-                  val title = rawTitle
-                      .replace(Regex("\\s*—\\s*Page.*$"), "")
-                      .replace(Regex("\\s*\\|.*$"), "")
-                      .trim()
-                      .ifEmpty { "كتاب $id" }
-                  val author = d0.selectFirst("meta[itemprop=author]")?.attr("content") ?: ""
-                  val total = Regex("(\\d+)\\s*total pages").find(d0.text())
-                      ?.groupValues?.get(1)?.toInt() ?: 1
-                  val pageChunks = arrayOfNulls<String>(total + 1)
-                  val bl1 = extract(d0)
-                  pageChunks[1] = if (bl1.isNotEmpty()) {
-                      "<section class=\"leaf\" id=\"p1\"><span class=\"folio\">ص 1</span>" +
-                          bodyHtml(bl1, 1) + "</section>"
-                  } else ""
-
-                  val doneCounter = AtomicInteger(1)
-                  runOnUiThread {
-                      progress.progress = (100 / total.coerceAtLeast(1)).coerceIn(0, 100)
-                      status.text = "$prefix$title\nСкачиваю: 1 / $total"
-                  }
-
-                  if (total > 1) {
-                      val pool = Executors.newFixedThreadPool(4)
-                      try {
-                          val futures = (2..total).map { p ->
-                              pool.submit(Callable {
-                                  if (cancelFlag.get()) return@Callable ""
-                                  val doc = Jsoup.parse(fetch("https://ablibrary.net/book_content/b/$id/$p?lang=en"))
-                                  val bl = extract(doc)
-                                  val chunk = if (bl.isNotEmpty()) {
-                                      "<section class=\"leaf\" id=\"p$p\"><span class=\"folio\">ص $p</span>" +
-                                          bodyHtml(bl, p) + "</section>"
-                                  } else ""
-                                  val done = doneCounter.incrementAndGet()
-                                  val pct = ((done * 100) / total).coerceIn(0, 100)
-                                  runOnUiThread {
-                                      progress.progress = pct
-                                      status.text = "$prefix$title\nСкачиваю: $done / $total ($pct%)"
-                                  }
-                                  Thread.sleep(40)
-                                  chunk
-                              })
-                          }
-                          for (idx in futures.indices) {
-                              if (cancelFlag.get()) break
-                              pageChunks[idx + 2] = futures[idx].get()
-                          }
-                      } finally {
-                          pool.shutdownNow()
-                      }
-                  }
-                  if (cancelFlag.get()) return BookData(title, author, 0, "")
-                  val leaves = StringBuilder()
-                  for (p in 1..total) {
-                      pageChunks[p]?.let { leaves.append(it) }
-                  }
-                  return BookData(title, author, total, leaves.toString())
+                  applyDownloadState(true, 0, if (ids.size == 1) "Подготовка…" else "Очередь из ${ids.size} томов…")
+                  DownloadService.start(this, ids, mergeMode)
               }
           }
           KTEOF
@@ -1243,11 +1472,18 @@ jobs:
           }
 
           function openVolume(vNum, scrollYTarget, pageId){
-            var tpl=volTpls.find(function(t){return +t.dataset.vol===+vNum});
-            if(!tpl)return;
+            var vIdx=volTpls.findIndex(function(t){return +t.dataset.vol===+vNum});
+            if(vIdx<0)return;
+            var tpl=volTpls[vIdx];
             curVol=+vNum;
             g('homeView').style.display='none';
-            g('readArea').innerHTML='<div class="hero" style="margin-bottom:10px"><h1>'+tpl.dataset.title+'</h1><div class="me">'+tpl.dataset.pages+' صفحة</div></div>'+tpl.innerHTML;
+            var nav='';
+            if(isMultiVol){
+              var pBtn=vIdx>0?('<button class="p" style="flex:1;padding:12px" onclick="openVolume('+(+volTpls[vIdx-1].dataset.vol)+',0,null)">الجزء السابق →</button>'):'';
+              var nBtn=vIdx<volTpls.length-1?('<button class="p" style="flex:1;padding:12px" onclick="openVolume('+(+volTpls[vIdx+1].dataset.vol)+',0,null)">← الجزء التالي</button>'):'';
+              if(pBtn||nBtn) nav='<div style="display:flex;gap:10px;margin:24px 0 8px">'+pBtn+nBtn+'</div>';
+            }
+            g('readArea').innerHTML='<div class="hero" style="margin-bottom:10px"><h1>'+tpl.dataset.title+'</h1><div class="me">'+tpl.dataset.pages+' صفحة</div></div>'+tpl.innerHTML+nav;
             g('ttlBtn').textContent=tpl.dataset.title;
             indexCurrentArea();
             buildSearchIndex();
@@ -1387,7 +1623,7 @@ jobs:
             if(isMultiVol && ALL_H.length){
               HI=(i+ALL_H.length)%ALL_H.length;
               var item=ALL_H[HI];
-              g('nh').textContent=(HI+1)+'/'+ALL_H.length;
+              g('nh').textContent=(HI+1)+'/'+ALL_H.length+' · ج '+item.vol;
               if(curVol!==item.vol){
                 openVolume(item.vol,0,item.page);
                 setTimeout(function(){
@@ -1430,6 +1666,7 @@ jobs:
             if(H.length)goH(0);
           }
           var tm=null;g('q').oninput=function(){clearTimeout(tm);tm=setTimeout(find,240)};
+          g('q').onkeydown=function(e){if(e.key==='Enter'){e.preventDefault();find()}};
           g('nx').onclick=function(){goH(HI+1)};g('pv').onclick=function(){goH(HI-1)};
 
           function selectedWithMasdar(withSrc){
