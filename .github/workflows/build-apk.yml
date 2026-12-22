@@ -1604,7 +1604,7 @@ jobs:
             document.documentElement.setAttribute('data-theme',rt);
             document.documentElement.style.setProperty('--fs',S.fs+'px');
             document.documentElement.style.setProperty('--lh',S.lh);
-            document.documentElement.style.setProperty('--wd',S.wd+'px');
+            document.documentElement.style.setProperty('--wd',+S.wd>=980?'100%':S.wd+'px');
             document.documentElement.style.setProperty('--align',S.align);
             var ff=S.font==='system'?'system-ui,sans-serif':(S.font==='simple'?'Tahoma,Arial,sans-serif':'"Amiri","Noto Naskh Arabic","Scheherazade New",serif');
             document.documentElement.style.setProperty('--ff',ff);
