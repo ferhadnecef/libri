@@ -588,6 +588,15 @@ jobs:
                       .replace("__BODY__", body)
               }
 
+              private fun fetchPageChunk(id: Int, p: Int): String {
+                  val doc = Jsoup.parse(fetch("https://ablibrary.net/book_content/b/$id/$p?lang=en"))
+                  val bl = extract(doc)
+                  return if (bl.isNotEmpty()) {
+                      "<section class=\"leaf\" id=\"p$p\"><span class=\"folio\">ص $p</span>" +
+                          bodyHtml(bl, p) + "</section>"
+                  } else ""
+              }
+
               private fun fetchBookData(id: Int, prefix: String = ""): BookData {
                   val first = fetch("https://ablibrary.net/book_content/b/$id/1?lang=en")
                   val d0 = Jsoup.parse(first)
@@ -611,6 +620,7 @@ jobs:
                   } else ""
 
                   val doneCounter = AtomicInteger(1)
+                  val failedPages = java.util.Collections.synchronizedList(mutableListOf<Int>())
                   val initPct = (100 / total.coerceAtLeast(1)).coerceIn(0, 100)
                   notifyState(true, initPct, "$prefix$title\nСкачиваю: 1 / $total", null, forceNotif = true)
 
@@ -621,15 +631,11 @@ jobs:
                               pool.submit(Callable {
                                   if (cancelFlag.get()) return@Callable ""
                                   val chunk = try {
-                                      val doc = Jsoup.parse(fetch("https://ablibrary.net/book_content/b/$id/$p?lang=en"))
-                                      val bl = extract(doc)
-                                      if (bl.isNotEmpty()) {
-                                          "<section class=\"leaf\" id=\"p$p\"><span class=\"folio\">ص $p</span>" +
-                                              bodyHtml(bl, p) + "</section>"
-                                      } else ""
+                                      fetchPageChunk(id, p)
                                   } catch (e: InterruptedException) {
                                       throw e
                                   } catch (_: Exception) {
+                                      failedPages.add(p)
                                       "<section class=\"leaf\" id=\"p$p\"><span class=\"folio\">ص $p</span><p class=\"mt\">[Ошибка загрузки ص $p]</p></section>"
                                   }
                                   val done = doneCounter.incrementAndGet()
@@ -645,6 +651,20 @@ jobs:
                           }
                       } finally {
                           pool.shutdownNow()
+                      }
+                  }
+                  if (!cancelFlag.get() && failedPages.isNotEmpty()) {
+                      val retryList = failedPages.sorted()
+                      for ((rIdx, p) in retryList.withIndex()) {
+                          if (cancelFlag.get()) break
+                          notifyState(true, 99, "$prefix$title\nДокачиваю ошибки: ${rIdx + 1}/${retryList.size} (ص $p)", null, forceNotif = true)
+                          Thread.sleep(300)
+                          try {
+                              pageChunks[p] = fetchPageChunk(id, p)
+                          } catch (e: InterruptedException) {
+                              throw e
+                          } catch (_: Exception) {
+                          }
                       }
                   }
                   if (cancelFlag.get()) return BookData(title, author, 0, "")
