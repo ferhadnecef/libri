@@ -222,6 +222,13 @@ jobs:
               val searchInBooks get() = t("Поиск в книгах", "Kitablarda axtar", "بحث في الكتب")
               val searchInBooksHint get() = t("Слово или фраза…", "Söz və ya ifadə…", "كلمة أو عبارة…")
               val searchBtn get() = t("Найти", "Axtar", "بحث")
+              val settingsTitle get() = t("Настройки", "Parametrlər", "الإعدادات")
+              val themeLbl get() = t("Тема", "Tema", "المظهر")
+              val thAuto get() = t("Авто", "Avto", "تلقائي")
+              val thAmoled get() = "AMOLED"
+              val thGlass get() = t("Стекло", "Şüşə", "زجاج")
+              val fontLbl get() = t("Размер шрифта", "Şrift ölçüsü", "حجم الخط")
+              val repoLink get() = t("Репозиторий на GitHub · ferhadnecef/libri", "GitHub repozitoriyası · ferhadnecef/libri", "مستودع GitHub · ferhadnecef/libri")
               fun searchHitsTitle(n: Int) = t("Найдено совпадений: $n", "Tapılan nəticələr: $n", "النتائج: $n")
               fun confirmDeletePinned(n: Int) = t(
                   "Среди выбранных есть избранные книги ($n). Точно удалить?",
@@ -580,7 +587,8 @@ jobs:
                           if (effectiveMerge) {
                               mergedPages += book.pages
                               val vNum = baseVolOffset + idx + 1
-                              val tpl = StringBuilder("<template class=\"vol-tpl\" data-vol=\"$vNum\" data-bid=\"$id\" data-title=\"")
+                              val tpl = StringBuilder("<template class=\"vol-tpl\" data-vol=\"$vNum\" data-bid=\"$id\" data-vnum=\"")
+                                  .append(esc(book.volLabel)).append("\" data-title=\"")
                                   .append(esc(book.title)).append("\" data-pages=\"${book.pages}\">")
                                   .append(book.body)
                                   .append("</template>")
@@ -589,7 +597,7 @@ jobs:
                               doneIds.add(id)
                               savePending("")
                           } else {
-                              val html = renderBook(id.toString(), book.title, book.author, book.pages, book.body, id.toString())
+                              val html = renderBook(id.toString(), book.title, book.author, book.pages, book.body, id.toString(), book.volLabel)
                               val f = File(filesDir, "book$id.html")
                               f.writeText(html)
                               saveToPublicDownloads(exportFolder, book.title, html)
@@ -643,7 +651,7 @@ jobs:
                               lastSaved = targetFile
                           } else if (mergeMode && doneIds.isNotEmpty() && tmpFile.exists()) {
                               val fullTitle = "$mergedTitle (${doneIds.size})"
-                              val html = renderBook("merged_${ids.first()}", fullTitle, mergedAuthor, mergedPages, tmpFile.readText(), formatIdsLabel(doneIds.toList()))
+                              val html = renderBook("merged_${ids.first()}", fullTitle, mergedAuthor, mergedPages, tmpFile.readText(), formatIdsLabel(doneIds.toList()), "")
                               val f = File(filesDir, "book${ids.first()}_all.html")
                               f.writeText(html)
                               saveToPublicDownloads(exportFolder, "$mergedTitle 1-${doneIds.size}", html)
@@ -839,7 +847,7 @@ jobs:
                   return mt.toString()
               }
 
-              private data class BookData(val title: String, val author: String, val pages: Int, val body: String)
+              private data class BookData(val title: String, val author: String, val pages: Int, val body: String, val volLabel: String = "")
 
               private fun formatIdsLabel(ids: List<Int>): String {
                   if (ids.isEmpty()) return ""
@@ -849,21 +857,27 @@ jobs:
                   return if (isRange) "${sorted.first()}-${sorted.last()}" else ids.joinToString(", ")
               }
 
-              private fun renderBook(bookId: String, title: String, author: String, total: Int, body: String, idsLabel: String = bookId): String {
+              private fun renderBook(bookId: String, title: String, author: String, total: Int, body: String, idsLabel: String = bookId, volLabel: String = ""): String {
                   val tpl = assets.open("reader.html").bufferedReader().readText()
                   return tpl.replace("__BOOK_ID__", bookId)
                       .replace("__IDS_LABEL__", esc(idsLabel))
                       .replace("__TITLE__", esc(title))
                       .replace("__AUTHOR__", esc(author))
+                      .replace("__VOL_LABEL__", esc(volLabel))
                       .replace("__COUNT__", total.toString())
                       .replace("__BODY__", body)
               }
 
+              private fun extractPageLabel(doc: Document, fallback: Int): String =
+                  doc.selectFirst("span.font-mono.font-bold.text-accent-text")?.text()?.trim()
+                      ?.takeIf { it.isNotEmpty() } ?: fallback.toString()
+
               private fun fetchPageChunk(id: Int, p: Int): String {
                   val doc = Jsoup.parse(fetch("https://ablibrary.net/book_content/b/$id/$p?lang=en"))
                   val bl = extract(doc)
+                  val pl = extractPageLabel(doc, p)
                   return if (bl.isNotEmpty()) {
-                      "<section class=\"leaf\" id=\"p$p\"><span class=\"folio\">ص $p</span>" +
+                      "<section class=\"leaf\" id=\"p$p\" data-plabel=\"${esc(pl)}\"><span class=\"folio\">ص ${esc(pl)}</span>" +
                           bodyHtml(bl, p) + "</section>"
                   } else ""
               }
@@ -875,6 +889,7 @@ jobs:
                       ?: d0.title().takeIf { it.isNotBlank() }
                       ?: d0.selectFirst("meta[itemprop=headline]")?.attr("content")
                       ?: "كتاب $id"
+                  val volLabel = d0.selectFirst("h1 span")?.text()?.trim() ?: ""
                   val title = rawTitle
                       .replace(Regex("\\s*—\\s*Page.*$"), "")
                       .replace(Regex("\\s*\\|.*$"), "")
@@ -885,8 +900,9 @@ jobs:
                       ?.groupValues?.get(1)?.toInt() ?: 1
                   val pageChunks = arrayOfNulls<String>(total + 1)
                   val bl1 = extract(d0)
+                  val pl1 = extractPageLabel(d0, 1)
                   pageChunks[1] = if (bl1.isNotEmpty()) {
-                      "<section class=\"leaf\" id=\"p1\"><span class=\"folio\">ص 1</span>" +
+                      "<section class=\"leaf\" id=\"p1\" data-plabel=\"${esc(pl1)}\"><span class=\"folio\">ص ${esc(pl1)}</span>" +
                           bodyHtml(bl1, 1) + "</section>"
                   } else ""
 
@@ -950,7 +966,7 @@ jobs:
                   for (p in 1..total) {
                       pageChunks[p]?.let { leaves.append(it) }
                   }
-                  return BookData(title, author, total, leaves.toString())
+                  return BookData(title, author, total, leaves.toString(), volLabel)
               }
           }
           SVCEOF
@@ -1128,29 +1144,74 @@ jobs:
                   }
               }
 
+              private fun uiTheme(): String =
+                  getSharedPreferences("libri_ui", MODE_PRIVATE).getString("theme", "auto") ?: "auto"
+
+              private fun uiFs(): Float =
+                  getSharedPreferences("libri_ui", MODE_PRIVATE).getInt("fs", 15).coerceIn(12, 22).toFloat()
+
+              private fun effectiveDark(): Boolean = when (uiTheme()) {
+                  "amoled", "glass" -> true
+                  else -> isDarkMode()
+              }
+
               override fun onCreate(b: Bundle?) {
                   super.onCreate(b)
-                  val dark = isDarkMode()
-                  val bgCol = if (dark) Color.parseColor("#000000") else Color.parseColor("#FBFAF7")
-                  val surCol = if (dark) Color.parseColor("#0F1512") else Color.parseColor("#FFFFFF")
+                  val themeMode = uiTheme()
+                  val dark = effectiveDark()
+                  val fs = uiFs()
+                  val isGlass = themeMode == "glass"
+                  if (isGlass) {
+                      window.addFlags(WindowManager.LayoutParams.FLAG_SHOW_WALLPAPER)
+                      window.setBackgroundDrawableResource(android.R.color.transparent)
+                  }
+                  val bgCol = when (themeMode) {
+                      "glass" -> Color.argb(150, 5, 11, 8)
+                      "amoled" -> Color.parseColor("#000000")
+                      else -> if (dark) Color.parseColor("#000000") else Color.parseColor("#FBFAF7")
+                  }
+                  val surCol = when {
+                      isGlass -> Color.argb(185, 13, 23, 18)
+                      dark -> Color.parseColor("#0F1512")
+                      else -> Color.parseColor("#FFFFFF")
+                  }
                   val fgCol = if (dark) Color.parseColor("#ECFDF5") else Color.parseColor("#1D1D1B")
                   val mutCol = if (dark) Color.parseColor("#8EA398") else Color.parseColor("#6B6A63")
-                  val lineCol = if (dark) Color.parseColor("#1E2D26") else Color.parseColor("#DCD8CC")
+                  val lineCol = when {
+                      isGlass -> Color.argb(75, 52, 211, 153)
+                      dark -> Color.parseColor("#1E2D26")
+                      else -> Color.parseColor("#DCD8CC")
+                  }
                   val emerald = Color.parseColor("#10B981")
 
-                  applyBars(bgCol, !dark)
+                  applyBars(if (isGlass) Color.argb(170, 5, 11, 8) else bgCol, !dark)
 
                   val panel = LinearLayout(this).apply {
                       orientation = LinearLayout.VERTICAL
                       setPadding(dp(18), dp(22), dp(18), dp(88))
                   }
 
+                  val headerRow = LinearLayout(this).apply {
+                      orientation = LinearLayout.HORIZONTAL
+                      gravity = Gravity.CENTER_VERTICAL
+                  }
                   val header = TextView(this).apply {
                       text = "Libri · ablibrary.net"
                       textSize = 22f
                       setTextColor(emerald)
-                      setPadding(dp(4), 0, 0, dp(4))
+                      setPadding(dp(4), 0, 0, dp(2))
+                      layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
                   }
+                  val btnSettings = Button(this).apply {
+                      text = "⚙"
+                      textSize = 17f
+                      setTextColor(fgCol)
+                      background = pillBg(surCol, 20, lineCol)
+                      layoutParams = LinearLayout.LayoutParams(dp(40), dp(40))
+                      setOnClickListener { showUiSettingsDialog() }
+                  }
+                  headerRow.addView(header)
+                  headerRow.addView(btnSettings)
                   val sub = TextView(this).apply {
                       text = L.sub
                       textSize = 13f
@@ -1162,6 +1223,7 @@ jobs:
                       hint = L.hint
                       setHintTextColor(mutCol)
                       setTextColor(fgCol)
+                      textSize = fs
                       isSingleLine = true
                       gravity = Gravity.CENTER_VERTICAL
                       setPadding(dp(18), 0, dp(18), 0)
@@ -1177,7 +1239,7 @@ jobs:
                       text = L.download
                       isAllCaps = false
                       setTextColor(Color.parseColor("#042016"))
-                      textSize = 15f
+                      textSize = fs
                       background = pillBg(emerald, 24)
                       layoutParams = LinearLayout.LayoutParams(0, dp(48), 1f)
                   }
@@ -1268,7 +1330,21 @@ jobs:
                       orientation = LinearLayout.VERTICAL
                   }
 
-                  panel.addView(header)
+                  val btnRepo = Button(this).apply {
+                      text = L.repoLink
+                      isAllCaps = false
+                      textSize = 13f
+                      setTextColor(emerald)
+                      background = pillBg(surCol, 24, lineCol)
+                      layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, dp(48)).apply {
+                          topMargin = dp(12)
+                      }
+                      setOnClickListener {
+                          startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("https://github.com/ferhadnecef/libri")))
+                      }
+                  }
+
+                  panel.addView(headerRow)
                   panel.addView(sub)
                   panel.addView(input)
                   panel.addView(btnRow)
@@ -1278,6 +1354,7 @@ jobs:
                   panel.addView(status)
                   panel.addView(listHeader)
                   panel.addView(list)
+                  panel.addView(btnRepo)
 
                   scrollPanel = ScrollView(this).apply {
                       setBackgroundColor(bgCol)
@@ -2191,16 +2268,109 @@ jobs:
                   dlg.show()
               }
 
+              private fun showUiSettingsDialog() {
+                  val sp = getSharedPreferences("libri_ui", MODE_PRIVATE)
+                  var curTheme = uiTheme()
+                  var curFs = uiFs().toInt()
+                  val dark = effectiveDark()
+                  val surCol = if (dark) Color.parseColor("#0F1512") else Color.parseColor("#FFFFFF")
+                  val fgCol = if (dark) Color.parseColor("#ECFDF5") else Color.parseColor("#1D1D1B")
+                  val lineCol = if (dark) Color.parseColor("#1E2D26") else Color.parseColor("#DCD8CC")
+                  val emerald = Color.parseColor("#10B981")
+
+                  val box = LinearLayout(this).apply {
+                      orientation = LinearLayout.VERTICAL
+                      setPadding(dp(18), dp(12), dp(18), dp(8))
+                  }
+                  box.addView(TextView(this).apply {
+                      text = L.themeLbl
+                      textSize = 13f
+                      setTextColor(fgCol)
+                      setPadding(0, 0, 0, dp(6))
+                  })
+                  val thRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+                  val thBtns = mutableMapOf<String, Button>()
+                  fun refreshTh() {
+                      for ((k, btn) in thBtns) {
+                          val act = k == curTheme
+                          btn.background = pillBg(if (act) emerald else surCol, 20, if (act) 0 else lineCol)
+                          btn.setTextColor(if (act) Color.parseColor("#042016") else fgCol)
+                      }
+                  }
+                  for ((k, lbl) in listOf("auto" to L.thAuto, "amoled" to L.thAmoled, "glass" to L.thGlass)) {
+                      val b = Button(this).apply {
+                          text = lbl
+                          isAllCaps = false
+                          textSize = 13f
+                          layoutParams = LinearLayout.LayoutParams(0, dp(40), 1f).apply { marginEnd = dp(6) }
+                          setOnClickListener { curTheme = k; refreshTh() }
+                      }
+                      thBtns[k] = b
+                      thRow.addView(b)
+                  }
+                  refreshTh()
+                  box.addView(thRow)
+
+                  box.addView(TextView(this).apply {
+                      text = L.fontLbl
+                      textSize = 13f
+                      setTextColor(fgCol)
+                      setPadding(0, dp(14), 0, dp(6))
+                  })
+                  val fsRow = LinearLayout(this).apply {
+                      orientation = LinearLayout.HORIZONTAL
+                      gravity = Gravity.CENTER_VERTICAL
+                  }
+                  val fsVal = TextView(this).apply {
+                      text = "${curFs}sp"
+                      textSize = 15f
+                      gravity = Gravity.CENTER
+                      setTextColor(fgCol)
+                      layoutParams = LinearLayout.LayoutParams(0, dp(40), 1f)
+                  }
+                  val bMinus = Button(this).apply {
+                      text = "A-"
+                      isAllCaps = false
+                      setTextColor(fgCol)
+                      background = pillBg(surCol, 20, lineCol)
+                      layoutParams = LinearLayout.LayoutParams(dp(56), dp(40))
+                      setOnClickListener { curFs = (curFs - 1).coerceAtLeast(12); fsVal.text = "${curFs}sp" }
+                  }
+                  val bPlus = Button(this).apply {
+                      text = "A+"
+                      isAllCaps = false
+                      setTextColor(fgCol)
+                      background = pillBg(surCol, 20, lineCol)
+                      layoutParams = LinearLayout.LayoutParams(dp(56), dp(40))
+                      setOnClickListener { curFs = (curFs + 1).coerceAtMost(22); fsVal.text = "${curFs}sp" }
+                  }
+                  fsRow.addView(bMinus)
+                  fsRow.addView(fsVal)
+                  fsRow.addView(bPlus)
+                  box.addView(fsRow)
+
+                  AlertDialog.Builder(this)
+                      .setTitle(L.settingsTitle)
+                      .setView(box)
+                      .setPositiveButton(L.save) { _, _ ->
+                          sp.edit().putString("theme", curTheme).putInt("fs", curFs).apply()
+                          recreate()
+                      }
+                      .setNegativeButton(L.cancel, null)
+                      .show()
+              }
+
               private fun searchBooks(query: String) {
                   status.text = L.searching(query)
+                  data class BookRes(val id: Int, val title: String, val vol: Int, val auth: String, val lang: String)
                   Thread {
-                      val items = mutableListOf<Triple<Int, String, String>>()
+                      val allItems = mutableListOf<BookRes>()
                       runCatching {
                           val res = postJson(
                               "https://grpc.ablibrary.net/ablibrary.services.book_service.BookService/List",
                               JSONObject()
                                   .put("query", query)
-                                  .put("pagination", JSONObject().put("page", 1).put("perPage", 30))
+                                  .put("pagination", JSONObject().put("page", 1).put("perPage", 60))
                           )
                           val arr = res.optJSONArray("books") ?: return@runCatching
                           for (i in 0 until arr.length()) {
@@ -2208,6 +2378,10 @@ jobs:
                               val bid = b.optString("id", "").toIntOrNull() ?: continue
                               val ttl = b.optString("title", "").trim().ifEmpty { "كتاب $bid" }
                               val vol = b.optInt("volumeNumber", 0)
+                              val langs = b.optJSONArray("languages")
+                              val langId = if (langs != null && langs.length() > 0) {
+                                  langs.getJSONObject(0).optString("id", "ar")
+                              } else "ar"
                               val contribs = b.optJSONArray("contributors")
                               val auth = if (contribs != null && contribs.length() > 0) {
                                   val c0 = contribs.getJSONObject(0)
@@ -2215,28 +2389,117 @@ jobs:
                                       c0.optJSONObject("contributor")?.optString("name", "") ?: ""
                                   }
                               } else ""
-                              val label = buildString {
-                                  append(ttl)
-                                  if (vol > 0) append(" — ج ").append(vol)
-                                  if (auth.isNotEmpty()) append("\n").append(auth)
-                              }
-                              items.add(Triple(bid, ttl, label))
+                              allItems.add(BookRes(bid, ttl, vol, auth, langId))
                           }
                       }
                       runOnUiThread {
-                          if (items.isEmpty()) {
+                          if (allItems.isEmpty()) {
                               status.text = L.nothingFound(query)
                               return@runOnUiThread
                           }
-                          val rows = items.map { item ->
-                              val parts = item.third.split("\n", limit = 2)
-                              Pair(parts.getOrNull(0) ?: item.second, parts.getOrNull(1) ?: "")
+                          val sp = getSharedPreferences("libri_ui", MODE_PRIVATE)
+                          var useAr = sp.getBoolean("filter_ar", true)
+                          var useFa = sp.getBoolean("filter_fa", false)
+                          val dark = effectiveDark()
+                          val surCol = if (dark) Color.parseColor("#0F1512") else Color.parseColor("#FFFFFF")
+                          val fgCol = if (dark) Color.parseColor("#ECFDF5") else Color.parseColor("#1D1D1B")
+                          val lineCol = if (dark) Color.parseColor("#1E2D26") else Color.parseColor("#DCD8CC")
+                          val emerald = Color.parseColor("#10B981")
+
+                          val rootBox = LinearLayout(this).apply {
+                              orientation = LinearLayout.VERTICAL
+                              setPadding(dp(14), dp(8), dp(14), dp(6))
                           }
-                          showCapsuleDialog(L.searchTitle(items.size), rows) { which ->
-                              val picked = items[which]
-                              input.setText("https://ablibrary.net/books/${picked.first}")
-                              status.text = L.selectedBook(picked.second)
+                          val filterRow = LinearLayout(this).apply {
+                              orientation = LinearLayout.HORIZONTAL
+                              setPadding(0, 0, 0, dp(8))
                           }
+                          val listBox = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+                          val sv = ScrollView(this).apply { addView(listBox) }
+                          rootBox.addView(filterRow)
+                          rootBox.addView(sv)
+
+                          val dlg = AlertDialog.Builder(this)
+                              .setTitle(L.searchTitle(allItems.size))
+                              .setView(rootBox)
+                              .setNegativeButton(L.cancel, null)
+                              .create()
+
+                          lateinit var btnAr: Button
+                          lateinit var btnFa: Button
+                          fun renderFiltered() {
+                              btnAr.background = pillBg(if (useAr) emerald else surCol, 18, if (useAr) 0 else lineCol)
+                              btnAr.setTextColor(if (useAr) Color.parseColor("#042016") else fgCol)
+                              btnFa.background = pillBg(if (useFa) emerald else surCol, 18, if (useFa) 0 else lineCol)
+                              btnFa.setTextColor(if (useFa) Color.parseColor("#042016") else fgCol)
+
+                              val filtered = allItems.filter {
+                                  (!useAr && !useFa) || (useAr && it.lang == "ar") || (useFa && it.lang == "fa") || (it.lang != "ar" && it.lang != "fa")
+                              }
+                              dlg.setTitle(L.searchTitle(filtered.size))
+                              listBox.removeAllViews()
+                              for (item in filtered) {
+                                  val card = LinearLayout(this).apply {
+                                      orientation = LinearLayout.VERTICAL
+                                      setPadding(dp(16), dp(11), dp(16), dp(11))
+                                      background = pillBg(surCol, 22, lineCol)
+                                      layoutParams = LinearLayout.LayoutParams(
+                                          LinearLayout.LayoutParams.MATCH_PARENT,
+                                          LinearLayout.LayoutParams.WRAP_CONTENT
+                                      ).apply { bottomMargin = dp(8) }
+                                      setOnClickListener {
+                                          dlg.dismiss()
+                                          input.setText("https://ablibrary.net/books/${item.id}")
+                                          status.text = L.selectedBook(item.title)
+                                      }
+                                  }
+                                  val tLine = item.title + (if (item.vol > 0) " — ج ${item.vol}" else "")
+                                  card.addView(TextView(this).apply {
+                                      text = tLine
+                                      textSize = 15f
+                                      maxLines = 2
+                                      ellipsize = TextUtils.TruncateAt.END
+                                      setTextColor(fgCol)
+                                  })
+                                  if (item.auth.isNotEmpty()) {
+                                      card.addView(TextView(this).apply {
+                                          text = item.auth
+                                          textSize = 12.5f
+                                          setSingleLine(true)
+                                          ellipsize = TextUtils.TruncateAt.END
+                                          setTextColor(emerald)
+                                          setPadding(0, dp(3), 0, 0)
+                                      })
+                                  }
+                                  listBox.addView(card)
+                              }
+                          }
+                          btnAr = Button(this).apply {
+                              text = "العربية (AR)"
+                              isAllCaps = false
+                              textSize = 13f
+                              layoutParams = LinearLayout.LayoutParams(0, dp(38), 1f).apply { marginEnd = dp(8) }
+                              setOnClickListener {
+                                  useAr = !useAr
+                                  sp.edit().putBoolean("filter_ar", useAr).apply()
+                                  renderFiltered()
+                              }
+                          }
+                          btnFa = Button(this).apply {
+                              text = "فارسی (FA)"
+                              isAllCaps = false
+                              textSize = 13f
+                              layoutParams = LinearLayout.LayoutParams(0, dp(38), 1f)
+                              setOnClickListener {
+                                  useFa = !useFa
+                                  sp.edit().putBoolean("filter_fa", useFa).apply()
+                                  renderFiltered()
+                              }
+                          }
+                          filterRow.addView(btnAr)
+                          filterRow.addView(btnFa)
+                          renderFiltered()
+                          dlg.show()
                       }
                   }.start()
               }
@@ -2542,7 +2805,7 @@ jobs:
           <button class="top-btn" id="topBtn" title="В начало">↑</button>
 
           <script>
-          var BID='__BOOK_ID__', BTITLE='__TITLE__', BAUTH='__AUTHOR__';
+          var BID='__BOOK_ID__', BTITLE='__TITLE__', BAUTH='__AUTHOR__', BVOL='__VOL_LABEL__';
           var K='libri_prefs_v3', PK='libri_pos_'+BID, FK='libri_fav_'+BID, HK='libri_hist_'+BID;
           var D={theme:'auto',fs:20,lh:1.95,wd:740,align:'right',font:'naskh',tash:true};
           var S=Object.assign({},D);
@@ -2803,15 +3066,14 @@ jobs:
             var leaf=node?node.closest('.leaf'):null;
             var pId=leaf?leaf.id:currentPageLabel();
             var pNum=pId.replace('p','');
-            var p='ص '+pNum;
-            var vTitle=isMultiVol && curVol>0 ? (BTITLE+' — الجزء '+curVol) : BTITLE;
+            var pLabel=(leaf && leaf.dataset && leaf.dataset.plabel) ? leaf.dataset.plabel : pNum;
+            var p='ص '+pLabel;
+            var tpl=(isMultiVol && curVol>0) ? volTpls.find(function(t){return +t.dataset.vol===curVol}) : null;
+            var vLbl=(tpl && tpl.dataset.vnum) ? tpl.dataset.vnum : (BVOL ? BVOL : (isMultiVol && curVol>0 ? ('الجزء '+curVol) : ''));
+            var vTitle=vLbl ? (BTITLE+' — '+vLbl) : BTITLE;
             var out=txt+'\n\nالمصدر: '+vTitle+(BAUTH?(' ('+BAUTH+')'):'')+' — '+p;
             if(withLink){
-              var bid='';
-              if(isMultiVol && curVol>0){
-                var tpl=volTpls.find(function(t){return +t.dataset.vol===curVol});
-                if(tpl && tpl.dataset.bid) bid=tpl.dataset.bid;
-              }else if(/^\d+$/.test(BID)){bid=BID}
+              var bid=(tpl && tpl.dataset.bid) ? tpl.dataset.bid : (/^\d+$/.test(BID) ? BID : '');
               if(bid){
                 var clean=txt.replace(/\s+/g,' ').trim();
                 var words=clean.split(' ').slice(0,5).join(' ');
