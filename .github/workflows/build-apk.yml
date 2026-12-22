@@ -107,6 +107,7 @@ jobs:
           <?xml version="1.0" encoding="utf-8"?>
           <manifest xmlns:android="http://schemas.android.com/apk/res/android">
             <uses-permission android:name="android.permission.INTERNET"/>
+            <uses-permission android:name="android.permission.WRITE_EXTERNAL_STORAGE" android:maxSdkVersion="28"/>
             <application
               android:label="Libri"
               android:icon="@mipmap/ic_launcher"
@@ -129,11 +130,14 @@ jobs:
 
           import android.app.Activity
           import android.app.AlertDialog
+          import android.content.ContentValues
           import android.content.res.Configuration
           import android.graphics.Color
           import android.graphics.drawable.GradientDrawable
           import android.os.Build
           import android.os.Bundle
+          import android.os.Environment
+          import android.provider.MediaStore
           import android.util.TypedValue
           import android.view.Gravity
           import android.view.View
@@ -594,6 +598,41 @@ jobs:
                   }
               }
 
+              private fun sanitizeFileName(name: String): String =
+                  name.replace(Regex("[\\\\/:*?\"<>|]"), "_").trim().ifEmpty { "book" }
+
+              private fun saveToPublicDownloads(folderName: String, fileName: String, html: String) {
+                  val safeFolder = sanitizeFileName(folderName)
+                  val safeFile = sanitizeFileName(fileName) + ".html"
+                  runCatching {
+                      if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                          val relPath = "${Environment.DIRECTORY_DOWNLOADS}/Libri/$safeFolder"
+                          val cv = ContentValues().apply {
+                              put(MediaStore.Downloads.DISPLAY_NAME, safeFile)
+                              put(MediaStore.Downloads.MIME_TYPE, "text/html")
+                              put(MediaStore.Downloads.RELATIVE_PATH, relPath)
+                              put(MediaStore.Downloads.IS_PENDING, 1)
+                          }
+                          val uri = contentResolver.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, cv)
+                          if (uri != null) {
+                              contentResolver.openOutputStream(uri)?.use { out ->
+                                  out.write(html.toByteArray(Charsets.UTF_8))
+                              }
+                              cv.clear()
+                              cv.put(MediaStore.Downloads.IS_PENDING, 0)
+                              contentResolver.update(uri, cv, null, null)
+                          }
+                      } else {
+                          val dir = File(
+                              Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS),
+                              "Libri/$safeFolder"
+                          )
+                          if (!dir.exists()) dir.mkdirs()
+                          File(dir, safeFile).writeText(html, Charsets.UTF_8)
+                      }
+                  }
+              }
+
               private fun startQueueDownload(ids: List<Int>) {
                   cancelFlag.set(false)
                   isDownloading = true
@@ -614,18 +653,25 @@ jobs:
                       var mergedTitle = ""
                       var mergedAuthor = ""
                       var mergedPages = 0
+                      var exportFolder = "Libri"
                       try {
                           for ((idx, id) in ids.withIndex()) {
                               if (cancelFlag.get()) break
                               val prefix = if (ids.size > 1) "[${idx + 1}/${ids.size}] " else ""
                               val book = fetchBookData(id, prefix)
                               if (cancelFlag.get() || book.body.isEmpty()) break
-                              if (mergeMode) {
-                                  if (mergedTitle.isEmpty()) {
-                                      mergedTitle = book.title.replace(Regex("\\s*Vol\\.\\s*\\d+.*$"), "").trim()
-                                          .ifEmpty { book.title }
-                                      mergedAuthor = book.author
+                              val baseTitle = book.title.replace(Regex("\\s*Vol\\.\\s*\\d+.*$"), "").trim()
+                                  .ifEmpty { book.title }
+                              if (mergedTitle.isEmpty()) {
+                                  mergedTitle = baseTitle
+                                  mergedAuthor = book.author
+                                  exportFolder = if (ids.size > 1) {
+                                      "$baseTitle 1-${ids.size}"
+                                  } else {
+                                      book.title
                                   }
+                              }
+                              if (mergeMode) {
                                   mergedPages += book.pages
                                   mergedLeaves.append("<section class=\"leaf\" style=\"border-bottom:2px solid var(--ac)\">")
                                       .append("<h2 class=\"rub\" style=\"margin:0\">").append(esc(book.title)).append("</h2>")
@@ -636,6 +682,7 @@ jobs:
                                   val html = renderBook(id.toString(), book.title, book.author, book.pages, book.body)
                                   val f = File(filesDir, "book$id.html")
                                   f.writeText(html)
+                                  saveToPublicDownloads(exportFolder, book.title, html)
                                   lastSaved = f
                                   doneCount++
                                   runOnUiThread { refresh() }
@@ -646,13 +693,18 @@ jobs:
                               val html = renderBook("merged_${ids.first()}", fullTitle, mergedAuthor, mergedPages, mergedLeaves.toString())
                               val f = File(filesDir, "book${ids.first()}_all.html")
                               f.writeText(html)
+                              saveToPublicDownloads(exportFolder, "$mergedTitle 1-$doneCount", html)
                               lastSaved = f
                           }
                           runOnUiThread {
                               if (cancelFlag.get()) {
                                   status.text = "Отменено (скачано: $doneCount из ${ids.size})"
                               } else {
-                                  status.text = if (ids.size == 1) "Готово!" else "Скачано книг: $doneCount / ${ids.size}"
+                                  status.text = if (ids.size == 1) {
+                                      "Сохранено в Download/Libri/$exportFolder"
+                                  } else {
+                                      "Скачано $doneCount/${ids.size} → Download/Libri/$exportFolder"
+                                  }
                               }
                               finishDownloadUi()
                               refresh()
@@ -665,6 +717,7 @@ jobs:
                               val fullTitle = "$mergedTitle ($doneCount т.)"
                               val html = renderBook("merged_${ids.first()}", fullTitle, mergedAuthor, mergedPages, mergedLeaves.toString())
                               File(filesDir, "book${ids.first()}_all.html").writeText(html)
+                              saveToPublicDownloads(exportFolder, "$mergedTitle 1-$doneCount", html)
                           }
                           runOnUiThread {
                               status.text = "Ошибка (скачано $doneCount): " + (e.message ?: "сбой сети")
@@ -839,46 +892,49 @@ jobs:
           <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
           <title>__TITLE__</title><style>
           :root{
-            --fs:20px;--lh:2.0;--wd:740px;--align:justify;
+            --fs:20px;--lh:1.95;--wd:740px;--align:right;
+            --ff:"Amiri","Noto Naskh Arabic","Scheherazade New",serif;
             --bg:#fbfaf7;--fg:#1d1d1b;--mut:#6b6a63;--ac:#10b981;--ac-soft:rgba(16,185,129,.12);
-            --line:#dcd8cc;--sur:#f2efe7;--card:#ffffff;--hl:#fde68a;
+            --line:#dcd8cc;--sur:#f2efe7;--card:#ffffff;--pill-on:#111827;--hl:#fde68a;
           }
           html[data-theme="dark"]{
-            --bg:#111827;--fg:#e6e8ea;--mut:#9aa2a9;--ac:#34d399;--ac-soft:rgba(52,211,153,.14);
-            --line:#24303a;--sur:#1f2937;--card:#18212b;--hl:#4a3c10;
+            --bg:#0d1210;--fg:#e6ece9;--mut:#8ea398;--ac:#34d399;--ac-soft:rgba(52,211,153,.14);
+            --line:#1f2c26;--sur:#141d19;--card:#101714;--pill-on:#060908;--hl:#4a3c10;
           }
           html[data-theme="amoled"]{
             --bg:#000000;--fg:#eceef0;--mut:#8e969d;--ac:#34d399;--ac-soft:rgba(52,211,153,.15);
-            --line:#1c2328;--sur:#0a0a0a;--card:#070a08;--hl:#3f330d;
+            --line:#1a221e;--sur:#0a0a0a;--card:#060907;--pill-on:#000000;--hl:#3f330d;
           }
           html[data-theme="glass"]{
-            --bg:#000000;--fg:#f5f5f7;--mut:#8e8e93;--ac:#34d399;--ac-soft:rgba(52,211,153,.16);
-            --line:rgba(255,255,255,.13);--sur:rgba(255,255,255,.08);--card:rgba(18,24,21,.76);--hl:#3f330d;
+            --bg:#050a08;--fg:#f2f7f4;--mut:#8fa59b;--ac:#34d399;--ac-soft:rgba(52,211,153,.14);
+            --line:rgba(255,255,255,.12);--sur:rgba(255,255,255,.07);--card:rgba(16,22,19,.80);--pill-on:#060908;--hl:#3f330d;
           }
           *{box-sizing:border-box}
           body{margin:0;background:var(--bg);color:var(--fg);font-size:var(--fs);line-height:var(--lh);
-            font-family:"Amiri","Noto Naskh Arabic","Scheherazade New",system-ui,serif;padding-bottom:64px}
+            font-family:var(--ff);padding-bottom:68px}
           .appbar{position:sticky;top:0;z-index:30;display:flex;align-items:center;gap:8px;padding:10px 12px;
-            background:var(--sur);border-bottom:1px solid var(--line);transition:transform .24s ease}
-          html[data-theme="glass"] .appbar{background:rgba(14,18,16,.78);backdrop-filter:blur(26px);-webkit-backdrop-filter:blur(26px)}
+            background:rgba(12,18,15,.84);border-bottom:1px solid var(--line);transition:transform .24s ease}
+          html[data-theme="light"] .appbar{background:rgba(251,250,247,.9)}
+          html[data-theme="glass"] .appbar{background:rgba(12,16,14,.74);backdrop-filter:blur(28px);-webkit-backdrop-filter:blur(28px)}
           .appbar.hide{transform:translateY(-110%)}
-          .appbar .ttl{flex:1;font-size:15px;font-weight:700;color:var(--ac);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-          .ibtn{width:38px;height:38px;border-radius:50%;border:1px solid var(--line);background:var(--card);color:var(--fg);
+          .appbar .ttl-pill{flex:1;padding:7px 14px;border-radius:99px;background:var(--sur);border:1px solid var(--line);
+            font-size:14px;font-weight:700;color:var(--fg);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+          .ibtn{width:40px;height:40px;border-radius:50%;border:1px solid var(--line);background:var(--sur);color:var(--fg);
             display:inline-flex;align-items:center;justify-content:center;font-size:16px;cursor:pointer}
-          .ibtn.on{background:var(--ac-soft);border-color:var(--ac);color:var(--ac)}
+          .ibtn.on{border-color:var(--ac);color:var(--ac)}
           .searchbar{display:none;gap:6px;padding:8px 12px;background:var(--sur);border-bottom:1px solid var(--line);align-items:center}
           .searchbar.open{display:flex}
-          .searchbar input{flex:1;min-width:100px;padding:8px 12px;border-radius:99px;border:1px solid var(--line);
+          .searchbar input{flex:1;min-width:100px;padding:8px 14px;border-radius:99px;border:1px solid var(--line);
             background:var(--card);color:var(--fg);font-size:14px;font-family:inherit}
-          .searchbar button{padding:7px 11px;border-radius:99px;border:1px solid var(--line);background:var(--card);color:var(--fg);font-size:13px}
+          .searchbar button{padding:7px 12px;border-radius:99px;border:1px solid var(--line);background:var(--card);color:var(--fg);font-size:13px}
           .wrap{max-width:var(--wd);margin:0 auto;padding:14px 12px}
           .hero{border:1px solid var(--line);border-radius:20px;padding:16px 18px;margin-bottom:16px;background:var(--card)}
           .hero h1{margin:0 0 6px;font-size:1.35em;color:var(--ac);line-height:1.45}
           .hero .au{color:var(--fg);font-weight:700;font-size:.92em}
           .hero .me{color:var(--mut);font-size:.75em;margin-top:6px;font-family:system-ui,sans-serif}
           .leaf{border-bottom:1px solid var(--line);padding:12px 4px 18px;margin-bottom:10px}
-          .folio{display:inline-block;font-size:11px;font-family:system-ui,sans-serif;color:#042016;background:var(--ac);
-            border-radius:99px;padding:2px 10px;margin-bottom:8px;font-weight:700}
+          .folio{display:inline-block;font-size:11px;font-family:system-ui,sans-serif;color:var(--ac);background:var(--ac-soft);
+            border:1px solid rgba(52,211,153,.28);border-radius:99px;padding:2px 10px;margin-bottom:8px;font-weight:700}
           .mt{margin:.35em 0;text-align:var(--align)}
           .rub{color:var(--ac);font-weight:700;font-size:1.12em;margin:.7em 0 .35em;padding-inline-start:10px;border-inline-start:3px solid var(--ac)}
           .bayt{display:flex;gap:18px;justify-content:center;align-items:baseline;margin:.25em 0}
@@ -889,28 +945,42 @@ jobs:
           .grp>summary::-webkit-details-marker{display:none}
           .ep{margin:.3em 0;padding:0 12px;font-size:.86em;text-align:var(--align);color:var(--mut)}
           .hit{outline:2px solid var(--ac);outline-offset:2px;background:var(--hl);color:#111}
-          .sheet-bg{position:fixed;inset:0;z-index:50;background:rgba(0,0,0,.5);display:none;align-items:flex-end;justify-content:center}
-          .sheet-bg.open{display:flex}
-          .sheet{width:min(460px,100%);background:var(--card);border-top-left-radius:26px;border-top-right-radius:26px;
-            border:1px solid var(--line);padding:16px 18px 26px;max-height:85vh;overflow-y:auto;font-family:system-ui,sans-serif}
-          html[data-theme="glass"] .sheet{background:rgba(20,26,23,.84);backdrop-filter:blur(30px);-webkit-backdrop-filter:blur(30px)}
-          .sh-hd{display:flex;align-items:center;justify-content:space-between;margin-bottom:14px}
-          .sh-hd h3{margin:0;font-size:17px;color:var(--fg)}
-          .seg{display:flex;gap:4px;background:var(--sur);border:1px solid var(--line);border-radius:99px;padding:4px;margin-bottom:14px}
-          .seg button{flex:1;border:0;background:transparent;color:var(--mut);padding:8px 6px;border-radius:99px;font-size:13px;font-weight:600;cursor:pointer}
-          .seg button.active{background:var(--ac);color:#042016}
-          .row-ctrl{display:flex;align-items:center;justify-content:space-between;margin-bottom:12px;gap:10px}
-          .row-ctrl label{font-size:13px;color:var(--mut)}
-          .pill-btn{border:1px solid var(--line);background:var(--sur);color:var(--fg);border-radius:99px;padding:7px 16px;font-size:14px;font-weight:600;cursor:pointer}
-          input[type=range]{flex:1;accent-color:var(--ac)}
+          .drawer-bg{position:fixed;inset:0;z-index:50;background:rgba(0,0,0,.45);display:none;justify-content:flex-end}
+          .drawer-bg.open{display:flex}
+          .drawer{width:min(360px,88vw);height:100%;background:var(--card);border-inline-start:1px solid var(--line);
+            padding:18px 16px 28px;overflow-y:auto;font-family:system-ui,sans-serif}
+          html[data-theme="glass"] .drawer{background:rgba(18,22,20,.88);backdrop-filter:blur(30px);-webkit-backdrop-filter:blur(30px)}
+          .dr-hd{display:flex;align-items:center;justify-content:space-between;margin-bottom:18px}
+          .dr-hd h3{margin:0;font-size:18px;font-weight:700;color:var(--fg)}
+          .th-row{display:flex;gap:8px;margin-bottom:18px}
+          .th-btn{flex:1;display:flex;align-items:center;justify-content:center;gap:6px;padding:9px 8px;border-radius:99px;
+            border:1px solid var(--line);background:var(--sur);color:var(--fg);font-size:13px;font-weight:600;cursor:pointer}
+          .th-btn.active{border-color:var(--ac);background:var(--pill-on)}
+          .dot{width:12px;height:12px;border-radius:50%;display:inline-block}
+          .lbl-row{display:flex;align-items:center;justify-content:space-between;margin-bottom:8px;font-size:13px;color:var(--mut)}
+          .lbl-row b{color:var(--fg);font-size:14px}
+          .fs-row{display:flex;align-items:center;gap:10px;margin-bottom:16px}
+          .fs-btn{flex:1;padding:10px;border-radius:99px;border:1px solid var(--line);background:var(--sur);color:var(--fg);
+            font-size:15px;font-weight:700;cursor:pointer}
+          .fs-val{min-width:34px;text-align:center;font-size:15px;font-weight:700;color:var(--fg)}
+          .seg{display:flex;gap:4px;background:var(--sur);border:1px solid var(--line);border-radius:99px;padding:4px;margin-bottom:16px}
+          .seg button{flex:1;border:0;background:transparent;color:var(--mut);padding:9px 6px;border-radius:99px;font-size:13px;font-weight:600;cursor:pointer}
+          .seg button.active{background:var(--pill-on);color:#ffffff}
+          .sl-wrap{margin-bottom:18px}
+          input[type=range]{width:100%;accent-color:var(--ac)}
+          .sw-row{display:flex;align-items:center;justify-content:space-between;margin:14px 0;gap:10px}
+          .sw{width:50px;height:28px;border-radius:99px;background:var(--sur);border:1px solid var(--line);position:relative;cursor:pointer;transition:background .2s}
+          .sw.on{background:var(--ac);border-color:var(--ac)}
+          .sw:after{content:"";position:absolute;top:3px;left:3px;width:20px;height:20px;border-radius:50%;background:#fff;transition:transform .2s}
+          .sw.on:after{transform:translateX(22px)}
+          .pill-btn{border:1px solid var(--line);background:var(--sur);color:var(--fg);border-radius:99px;padding:8px 14px;font-size:13px;font-weight:600;cursor:pointer}
           .bot{position:fixed;bottom:10px;left:50%;transform:translateX(-50%);z-index:25;display:flex;align-items:center;gap:8px;
             padding:6px 14px;border-radius:99px;background:var(--card);border:1px solid var(--line);font-size:12px;font-family:system-ui,sans-serif;color:var(--mut)}
           html[data-theme="glass"] .bot{background:rgba(16,22,19,.76);backdrop-filter:blur(24px);-webkit-backdrop-filter:blur(24px)}
-          .bot b{color:var(--ac)}
           </style></head><body>
           <div class="appbar" id="appbar">
             <button class="ibtn" id="backLib" title="Библиотека">←</button>
-            <div class="ttl">__TITLE__</div>
+            <div class="ttl-pill">__TITLE__</div>
             <button class="ibtn" id="btnSearch">🔍</button>
             <button class="ibtn" id="btnSettings">⚙</button>
           </div>
@@ -927,42 +997,50 @@ jobs:
             </div>
             __BODY__
           </div>
-          <div class="bot"><span>__COUNT__ صفحة</span><span id="curP"></span></div>
+          <div class="bot"><span>__COUNT__ صفحة</span></div>
 
-          <div class="sheet-bg" id="sheetBg">
-            <div class="sheet">
-              <div class="sh-hd"><h3>إعدادات القراءة</h3><button class="ibtn" id="closeSh">✕</button></div>
-              <div class="seg" id="themeSeg">
-                <button data-v="auto">تلقائي</button>
-                <button data-v="amoled">AMOLED</button>
-                <button data-v="glass">الزجاج</button>
+          <div class="drawer-bg" id="sheetBg">
+            <div class="drawer">
+              <div class="dr-hd"><h3>إعدادات القراءة</h3><button class="ibtn" id="closeSh">✕</button></div>
+              <div class="th-row" id="themeSeg">
+                <button class="th-btn" data-v="auto"><span class="dot" style="background:linear-gradient(90deg,#fff 50%,#111 50%)"></span>تلقائي</button>
+                <button class="th-btn" data-v="amoled"><span class="dot" style="background:#000;border:1px solid #444"></span>AMOLED</button>
+                <button class="th-btn" data-v="glass"><span class="dot" style="background:radial-gradient(#34d399,#064e3b)"></span>الزجاج</button>
               </div>
-              <div class="row-ctrl">
-                <label>حجم النص <b id="vfs">20</b></label>
-                <div style="display:flex;gap:8px"><button class="pill-btn" id="fsMinus">-A</button><button class="pill-btn" id="fsPlus">+A</button></div>
+              <div class="lbl-row"><span>حجم النص</span><b id="vfsLbl">px 20</b></div>
+              <div class="fs-row">
+                <button class="fs-btn" id="fsMinus">-A</button>
+                <span class="fs-val" id="vfs">20</span>
+                <button class="fs-btn" id="fsPlus">+A</button>
               </div>
-              <div class="row-ctrl">
-                <label>تباعد الأسطر <b id="vlh">2.0</b></label>
-                <input id="slh" type="range" min="1.4" max="2.8" step="0.05">
+              <div class="lbl-row"><span>الخط</span></div>
+              <div class="seg" id="fontSeg">
+                <button data-v="naskh">نسخ</button>
+                <button data-v="system">النظام</button>
+                <button data-v="simple">بسيط</button>
               </div>
+              <div class="lbl-row"><span>تباعد الأسطر</span><b id="vlh">1.95</b></div>
+              <div class="sl-wrap"><input id="slh" type="range" min="1.4" max="2.8" step="0.05"></div>
+              <div class="lbl-row"><span>عرض النص</span></div>
               <div class="seg" id="widthSeg">
                 <button data-v="560">ضيق</button>
                 <button data-v="740">عادي</button>
                 <button data-v="980">واسع</button>
               </div>
+              <div class="lbl-row"><span>المحاذاة</span></div>
               <div class="seg" id="alignSeg">
                 <button data-v="justify">ضبط</button>
                 <button data-v="right">إلى اليمين</button>
               </div>
-              <div class="row-ctrl">
-                <label>إظهار التشكيل</label>
-                <button class="pill-btn" id="tashBtn">مفعل</button>
+              <div class="sw-row">
+                <div><div style="font-size:14px;font-weight:700">التشكيل</div><div style="font-size:11px;color:var(--mut)">إظهار علامات التشكيل</div></div>
+                <div class="sw" id="tashBtn"></div>
               </div>
-              <div class="row-ctrl">
-                <label>انتقال لصفحة</label>
-                <div style="display:flex;gap:6px"><input id="jp" type="number" min="1" placeholder="ص" style="width:74px;padding:6px 10px;border-radius:99px;border:1px solid var(--line);background:var(--sur);color:var(--fg)"><button class="pill-btn" id="goP">انتقال</button></div>
+              <div class="sw-row">
+                <span style="font-size:13px;color:var(--mut)">انتقال لصفحة</span>
+                <div style="display:flex;gap:6px"><input id="jp" type="number" min="1" placeholder="ص" style="width:74px;padding:7px 10px;border-radius:99px;border:1px solid var(--line);background:var(--sur);color:var(--fg)"><button class="pill-btn" id="goP">انتقال</button></div>
               </div>
-              <div class="row-ctrl">
+              <div style="display:flex;gap:8px;margin-top:10px">
                 <button class="pill-btn" id="openNotes" style="flex:1">فتح الحواشي</button>
                 <button class="pill-btn" id="closeNotes" style="flex:1">طي الحواشي</button>
               </div>
@@ -970,8 +1048,8 @@ jobs:
           </div>
 
           <script>
-          var BID='__BOOK_ID__', K='libri_prefs_v2', PK='libri_pos_'+BID;
-          var D={theme:'auto',fs:20,lh:2.0,wd:740,align:'justify',tash:true};
+          var BID='__BOOK_ID__', K='libri_prefs_v3', PK='libri_pos_'+BID;
+          var D={theme:'auto',fs:20,lh:1.95,wd:740,align:'right',font:'naskh',tash:true};
           var S=Object.assign({},D);
           try{Object.assign(S,JSON.parse(localStorage.getItem(K)||'{}'))}catch(e){}
           function g(i){return document.getElementById(i)}
@@ -987,28 +1065,31 @@ jobs:
             document.documentElement.style.setProperty('--lh',S.lh);
             document.documentElement.style.setProperty('--wd',S.wd+'px');
             document.documentElement.style.setProperty('--align',S.align);
-            g('vfs').textContent=S.fs; g('vlh').textContent=(+S.lh).toFixed(2); g('slh').value=S.lh;
+            var ff=S.font==='system'?'system-ui,sans-serif':(S.font==='simple'?'Tahoma,Arial,sans-serif':'"Amiri","Noto Naskh Arabic","Scheherazade New",serif');
+            document.documentElement.style.setProperty('--ff',ff);
+            g('vfs').textContent=S.fs; g('vfsLbl').textContent='px '+S.fs;
+            g('vlh').textContent=(+S.lh).toFixed(2); g('slh').value=S.lh;
             document.querySelectorAll('#themeSeg button').forEach(function(b){b.classList.toggle('active',b.dataset.v===S.theme)});
+            document.querySelectorAll('#fontSeg button').forEach(function(b){b.classList.toggle('active',b.dataset.v===S.font)});
             document.querySelectorAll('#widthSeg button').forEach(function(b){b.classList.toggle('active',+b.dataset.v===+S.wd)});
             document.querySelectorAll('#alignSeg button').forEach(function(b){b.classList.toggle('active',b.dataset.v===S.align)});
-            g('tashBtn').textContent=S.tash?'مفعل':'مخفي';
+            g('tashBtn').classList.toggle('on',!!S.tash);
             if(window.LibriNative&&window.LibriNative.setThemeColor){
-              var bg=rt==='light'?'#FBFAF7':(rt==='dark'?'#111827':'#000000');
+              var bg=rt==='light'?'#FBFAF7':(rt==='dark'?'#0D1210':'#000000');
               window.LibriNative.setThemeColor(bg,rt==='light');
             }
           }
           var ORIG=[];
           document.querySelectorAll('.mt,.rub,.bayt span,.ep').forEach(function(el){ORIG.push([el,el.innerHTML])});
           var DIA=/[\u064B-\u065F\u0670]/g;
-          function applyTash(){
-            ORIG.forEach(function(p){p[0].innerHTML=S.tash?p[1]:p[1].replace(DIA,'')});
-          }
+          function applyTash(){ORIG.forEach(function(p){p[0].innerHTML=S.tash?p[1]:p[1].replace(DIA,'')})}
           g('backLib').onclick=function(){if(window.LibriNative)window.LibriNative.goLibrary()};
           g('btnSettings').onclick=function(){g('sheetBg').classList.add('open')};
           g('closeSh').onclick=function(){g('sheetBg').classList.remove('open')};
           g('sheetBg').onclick=function(e){if(e.target===this)this.classList.remove('open')};
           g('btnSearch').onclick=function(){g('searchbar').classList.toggle('open');this.classList.toggle('on');if(g('searchbar').classList.contains('open'))g('q').focus()};
           document.querySelectorAll('#themeSeg button').forEach(function(b){b.onclick=function(){S.theme=b.dataset.v;sv();apply()}});
+          document.querySelectorAll('#fontSeg button').forEach(function(b){b.onclick=function(){S.font=b.dataset.v;sv();apply()}});
           document.querySelectorAll('#widthSeg button').forEach(function(b){b.onclick=function(){S.wd=+b.dataset.v;sv();apply()}});
           document.querySelectorAll('#alignSeg button').forEach(function(b){b.onclick=function(){S.align=b.dataset.v;sv();apply()}});
           g('fsMinus').onclick=function(){S.fs=Math.max(14,S.fs-1);sv();apply()};
