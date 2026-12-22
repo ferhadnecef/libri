@@ -548,6 +548,10 @@ jobs:
                           mergedPages = jo.optInt("mergedPages", 0)
                           exportFolder = jo.optString("exportFolder", "Libri")
                       }
+                      if (effectiveMerge && !tmpFile.exists()) {
+                          doneIds.clear()
+                          mergedPages = 0
+                      }
                   } else {
                       tmpFile.delete()
                   }
@@ -617,39 +621,48 @@ jobs:
                               val targetFile = File(appendPath)
                               val newTpls = tmpFile.readText()
                               val newIdsStr = formatIdsLabel(doneIds.toList())
-                              val oldHtml = targetFile.readText()
-                              val oldTitle = Regex("<title>(.*?)</title>").find(oldHtml)?.groupValues?.get(1)?.trim() ?: targetFile.nameWithoutExtension
-                              val oldIds = Regex("<meta name=\"libri-ids\" content=\"(.*?)\"").find(oldHtml)?.groupValues?.get(1)?.trim()
-                                  ?: targetFile.nameWithoutExtension.removePrefix("book").removeSuffix("_all")
-                              val combinedIds = "$oldIds, $newIdsStr"
-                              val updatedHtml = if (oldHtml.contains("class=\"vol-tpl\"")) {
-                                  var u = if (oldHtml.contains("<!--LIBRI_END_READ-->")) {
-                                      oldHtml.replace("<!--LIBRI_END_READ-->", newTpls + "<!--LIBRI_END_READ-->")
+                              if (targetFile.exists()) {
+                                  val oldHtml = targetFile.readText()
+                                  val oldTitle = Regex("<title>(.*?)</title>").find(oldHtml)?.groupValues?.get(1)?.trim() ?: targetFile.nameWithoutExtension
+                                  val oldIds = Regex("<meta name=\"libri-ids\" content=\"(.*?)\"").find(oldHtml)?.groupValues?.get(1)?.trim()
+                                      ?: targetFile.nameWithoutExtension.removePrefix("book").removeSuffix("_all")
+                                  val combinedIds = "$oldIds, $newIdsStr"
+                                  val updatedHtml = if (oldHtml.contains("class=\"vol-tpl\"")) {
+                                      var u = if (oldHtml.contains("<!--LIBRI_END_READ-->")) {
+                                          oldHtml.replace("<!--LIBRI_END_READ-->", newTpls + "<!--LIBRI_END_READ-->")
+                                      } else {
+                                          oldHtml.replaceFirst(Regex("</div>\\s*<div class=\"sel-bar\""), "$newTpls</div><div class=\"sel-bar\"")
+                                      }
+                                      val newTotalVols = baseVolOffset + doneIds.size
+                                      val cleanTitle = oldTitle.replace(Regex("\\s*\\(\\d+\\)$"), "")
+                                      val nextTitle = "$cleanTitle ($newTotalVols)"
+                                      u = u.replaceFirst(Regex("<title>.*?</title>"), "<title>${esc(nextTitle)}</title>")
+                                      u = if (u.contains("<meta name=\"libri-ids\"")) {
+                                          u.replaceFirst(Regex("<meta name=\"libri-ids\" content=\".*?\">"), "<meta name=\"libri-ids\" content=\"${esc(combinedIds)}\">")
+                                      } else {
+                                          u.replace("<title>", "<meta name=\"libri-ids\" content=\"${esc(combinedIds)}\"><title>")
+                                      }
+                                      u
                                   } else {
-                                      oldHtml.replaceFirst(Regex("</div>\\s*<div class=\"sel-bar\""), "$newTpls</div><div class=\"sel-bar\"")
+                                      val oldBid = Regex("var BID='(.*?)'").find(oldHtml)?.groupValues?.get(1) ?: oldIds
+                                      val oldAuth = Regex("BAUTH='(.*?)'").find(oldHtml)?.groupValues?.get(1) ?: ""
+                                      val oldBody = Regex("<div id=\"readArea\">([\\s\\S]*?)</div>\\s*<div class=\"sel-bar\"").find(oldHtml)?.groupValues?.get(1) ?: ""
+                                      val oldPages = Regex("class=\"leaf\"").findAll(oldBody).count().coerceAtLeast(1)
+                                      val firstTpl = "<template class=\"vol-tpl\" data-vol=\"1\" data-bid=\"${esc(oldBid)}\" data-author=\"${esc(oldAuth)}\" data-title=\"${esc(oldTitle)}\" data-pages=\"$oldPages\">$oldBody</template>"
+                                      renderBook("merged_$oldBid", oldTitle, oldAuth, oldPages + mergedPages, firstTpl + newTpls, combinedIds)
                                   }
-                                  val newTotalVols = baseVolOffset + doneIds.size
-                                  val cleanTitle = oldTitle.replace(Regex("\\s*\\(\\d+\\)$"), "")
-                                  val nextTitle = "$cleanTitle ($newTotalVols)"
-                                  u = u.replaceFirst(Regex("<title>.*?</title>"), "<title>${esc(nextTitle)}</title>")
-                                  u = if (u.contains("<meta name=\"libri-ids\"")) {
-                                      u.replaceFirst(Regex("<meta name=\"libri-ids\" content=\".*?\">"), "<meta name=\"libri-ids\" content=\"${esc(combinedIds)}\">")
-                                  } else {
-                                      u.replace("<title>", "<meta name=\"libri-ids\" content=\"${esc(combinedIds)}\"><title>")
-                                  }
-                                  u
+                                  targetFile.writeText(updatedHtml)
+                                  saveToPublicDownloads(oldTitle, oldTitle, updatedHtml)
+                                  exportFolder = oldTitle
+                                  lastSaved = targetFile
                               } else {
-                                  val oldBid = Regex("var BID='(.*?)'").find(oldHtml)?.groupValues?.get(1) ?: oldIds
-                                  val oldAuth = Regex("BAUTH='(.*?)'").find(oldHtml)?.groupValues?.get(1) ?: ""
-                                  val oldBody = Regex("<div id=\"readArea\">([\\s\\S]*?)</div>\\s*<div class=\"sel-bar\"").find(oldHtml)?.groupValues?.get(1) ?: ""
-                                  val oldPages = Regex("class=\"leaf\"").findAll(oldBody).count().coerceAtLeast(1)
-                                  val firstTpl = "<template class=\"vol-tpl\" data-vol=\"1\" data-bid=\"${esc(oldBid)}\" data-author=\"${esc(oldAuth)}\" data-title=\"${esc(oldTitle)}\" data-pages=\"$oldPages\">$oldBody</template>"
-                                  renderBook("merged_$oldBid", oldTitle, oldAuth, oldPages + mergedPages, firstTpl + newTpls, combinedIds)
+                                  val fullTitle = if (doneIds.size > 1) "$mergedTitle (${doneIds.size})" else mergedTitle.ifEmpty { "Libri" }
+                                  val html = renderBook("merged_${ids.first()}", fullTitle, mergedAuthor, mergedPages, newTpls, newIdsStr, "")
+                                  val f = File(filesDir, "book${ids.first()}_all.html")
+                                  f.writeText(html)
+                                  saveToPublicDownloads(exportFolder, fullTitle, html)
+                                  lastSaved = f
                               }
-                              targetFile.writeText(updatedHtml)
-                              saveToPublicDownloads(oldTitle, oldTitle, updatedHtml)
-                              exportFolder = oldTitle
-                              lastSaved = targetFile
                           } else if (mergeMode && doneIds.isNotEmpty() && tmpFile.exists()) {
                               val fullTitle = "$mergedTitle (${doneIds.size})"
                               val html = renderBook("merged_${ids.first()}", fullTitle, mergedAuthor, mergedPages, tmpFile.readText(), formatIdsLabel(doneIds.toList()), "")
