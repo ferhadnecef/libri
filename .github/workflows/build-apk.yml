@@ -233,6 +233,7 @@ jobs:
               val backupLbl get() = t("Резервная копия (ZIP)", "Ehtiyat nüsxə (ZIP)", "النسخ الاحتياطي (ZIP)")
               val backupExport get() = t("Экспорт ZIP", "ZIP ixrac", "تصدير ZIP")
               val backupRestore get() = t("Восстановить", "Bərpa et", "استعادة")
+              fun addedToQueue(n: Int) = t("Добавлено в очередь ($n)", "Növbəyə əlavə edildi ($n)", "تمت الإضافة إلى قائمة الانتظار ($n)")
               val backupEmpty get() = t("Нет книг для копирования", "Köçürmək üçün kitab yoxdur", "لا توجد كتب للنسخ")
               val backupBusy get() = t("Создаю ZIP-архив…", "ZIP arxivi hazırlanır…", "جارٍ إنشاء ملف ZIP…")
               val restoring get() = t("Восстанавливаю из ZIP…", "ZIP-dən bərpa edilir…", "جارٍ الاستعادة من ZIP…")
@@ -326,6 +327,10 @@ jobs:
                   @Volatile var lastProgress = 0
                   @Volatile var listener: ((Boolean, Int, String, File?) -> Unit)? = null
                   private val cancelFlag = AtomicBoolean(false)
+                  private data class QueuedJob(val ids: List<Int>, val merge: Boolean, val appendPath: String?)
+                  private val queuedJobs = java.util.concurrent.ConcurrentLinkedQueue<QueuedJob>()
+
+                  fun queuedCount(): Int = queuedJobs.size
 
                   fun start(ctx: Context, ids: List<Int>, merge: Boolean, appendPath: String? = null) {
                       val i = Intent(ctx, DownloadService::class.java).apply {
@@ -367,11 +372,22 @@ jobs:
               override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
                   if (intent?.action == ACTION_CANCEL) {
                       cancelFlag.set(true)
+                      queuedJobs.clear()
                       lastStatus = L.cancelling
                       notifyState(true, lastProgress, lastStatus, null, forceNotif = true)
                       return START_NOT_STICKY
                   }
-                  if (isRunning) return START_NOT_STICKY
+                  if (isRunning) {
+                      if (intent?.action == ACTION_START) {
+                          val qIds = intent.getIntArrayExtra(EXTRA_IDS)?.toList().orEmpty()
+                          val qMerge = intent.getBooleanExtra(EXTRA_MERGE, false)
+                          val qAppend = intent.getStringExtra(EXTRA_APPEND_PATH)
+                          if (qIds.isNotEmpty()) {
+                              queuedJobs.add(QueuedJob(qIds, qMerge, qAppend))
+                          }
+                      }
+                      return START_NOT_STICKY
+                  }
 
                   val isResume = intent?.action == ACTION_RESUME
                   var ids = intent?.getIntArrayExtra(EXTRA_IDS)?.toList().orEmpty()
@@ -696,19 +712,27 @@ jobs:
                       savePending(err)
                       finalMsg = L.errNet(doneIds.size, ids.size, err)
                   } finally {
-                      isRunning = false
-                      lastStatus = finalMsg
-                      if (Build.VERSION.SDK_INT >= 24) {
-                          stopForeground(STOP_FOREGROUND_REMOVE)
+                      val nextJob = if (!cancelFlag.get()) queuedJobs.poll() else null
+                      if (nextJob != null) {
+                          lastProgress = 0
+                          lastStatus = if (nextJob.ids.size == 1) L.fetchingToc(nextJob.ids[0]) else L.queueOf(nextJob.ids.size)
+                          notifyState(true, 0, lastStatus, openFile, forceNotif = true)
+                          worker = Thread { runDownload(nextJob.ids, nextJob.merge, false, nextJob.appendPath) }.also { it.start() }
                       } else {
-                          @Suppress("DEPRECATION")
-                          stopForeground(true)
+                          isRunning = false
+                          lastStatus = finalMsg
+                          if (Build.VERSION.SDK_INT >= 24) {
+                              stopForeground(STOP_FOREGROUND_REMOVE)
+                          } else {
+                              @Suppress("DEPRECATION")
+                              stopForeground(true)
+                          }
+                          if (finalMsg.isNotEmpty() && !cancelFlag.get()) {
+                              showDoneNotif(finalMsg)
+                          }
+                          listener?.invoke(false, 100, finalMsg, openFile)
+                          stopSelf()
                       }
-                      if (finalMsg.isNotEmpty() && !cancelFlag.get()) {
-                          showDoneNotif(finalMsg)
-                      }
-                      listener?.invoke(false, 100, finalMsg, openFile)
-                      stopSelf()
                   }
               }
 
@@ -1984,23 +2008,35 @@ jobs:
               }
 
               private fun redownloadSelected() {
-                  if (DownloadService.isRunning) return
-                  val name = selectedFiles.firstOrNull() ?: return
-                  val f = File(filesDir, name)
-                  if (!f.exists()) return
-                  val (_, idsLabel) = readBookMeta(f)
-                  var ids = parseBookIds(idsLabel)
-                  if (ids.isEmpty()) {
-                      ids = runCatching {
-                          Regex("data-bid=\"(\\d+)\"").findAll(f.readText())
-                              .mapNotNull { it.groupValues[1].toIntOrNull() }.distinct().toList()
-                      }.getOrDefault(emptyList())
+                  val names = selectedFiles.toList()
+                  if (names.isEmpty()) return
+                  val jobs = names.mapNotNull { name ->
+                      val f = File(filesDir, name)
+                      if (!f.exists()) return@mapNotNull null
+                      val (_, idsLabel) = readBookMeta(f)
+                      var ids = parseBookIds(idsLabel)
+                      if (ids.isEmpty()) {
+                          ids = runCatching {
+                              Regex("data-bid=\"(\\d+)\"").findAll(f.readText())
+                                  .mapNotNull { it.groupValues[1].toIntOrNull() }.distinct().toList()
+                          }.getOrDefault(emptyList())
+                      }
+                      if (ids.isEmpty()) null else ids
                   }
-                  if (ids.isEmpty()) return
+                  if (jobs.isEmpty()) return
+                  val wasRunning = DownloadService.isRunning
                   selectedFiles.clear()
                   refresh()
-                  applyDownloadState(true, 0, if (ids.size == 1) L.preparing else L.queueOf(ids.size))
-                  DownloadService.start(this, ids, ids.size > 1)
+                  jobs.forEachIndexed { idx, ids ->
+                      if (!wasRunning && idx == 0) {
+                          applyDownloadState(true, 0, if (ids.size == 1) L.preparing else L.queueOf(ids.size))
+                      }
+                      DownloadService.start(this, ids, ids.size > 1)
+                  }
+                  if (wasRunning || jobs.size > 1) {
+                      val qCount = (DownloadService.queuedCount()).coerceAtLeast(if (wasRunning) jobs.size else jobs.size - 1)
+                      Toast.makeText(this, L.addedToQueue(qCount), Toast.LENGTH_SHORT).show()
+                  }
               }
 
               private fun renameSelected() {
