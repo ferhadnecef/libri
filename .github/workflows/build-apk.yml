@@ -142,6 +142,73 @@ jobs:
           </manifest>
           MANEOF
 
+          cat > app/src/main/java/app/libri/L.kt <<'LEOF'
+          package app.libri
+
+          import java.util.Locale
+
+          object L {
+              private fun code(): String {
+                  val c = Locale.getDefault().language.lowercase()
+                  return when {
+                      c.startsWith("az") -> "az"
+                      c.startsWith("ar") -> "ar"
+                      else -> "ru"
+                  }
+              }
+
+              private fun t(ru: String, az: String, ar: String): String = when (code()) {
+                  "az" -> az
+                  "ar" -> ar
+                  else -> ru
+              }
+
+              val sub get() = t("Офлайн-читалка книг в стиле Emerald", "Emerald üslubunda oflayn kitab oxuyucusu", "قارئ كتب أوفلاين بأسلوب إيميرالد")
+              val hint get() = t("Ссылка, ID, список (5176, 5177) или диапазон (5176-5198)", "Link, ID, siyahı (5176, 5177) və ya aralıq (5176-5198)", "رابط أو رقم كتاب أو قائمة (5176, 5177) أو نطاق (5176-5198)")
+              val download get() = t("Скачать и открыть", "Yüklə və aç", "تنزيل وفتح")
+              val cancel get() = t("Отмена", "Ləğv et", "إلغاء")
+              val merge get() = t("Объединить в один файл", "Bir faylda birləşdir", "دمج في ملف واحد")
+              val idle get() = t("Вставьте ссылку или ID книги", "Kitabın linkini və ya ID-sini daxil edin", "أدخل رابط الكتاب أو رقمه")
+              val listTitle get() = t("Скачанные книги", "Yüklənmiş kitablar", "الكتب المنزّلة")
+              val emptyList get() = t("Пока нет скачанных книг.", "Hələ yüklənmiş kitab yoxdur.", "لا توجد كتب منزّلة بعد.")
+              val cancelling get() = t("Отменяю…", "Ləğv edilir…", "جارٍ الإلغاء…")
+              val resuming get() = t("Возобновляю загрузку…", "Yükləmə davam etdirilir…", "جارٍ استئناف التنزيل…")
+              val badInput get() = t("Не понял ссылку, номер или диапазон", "Link, nömrə və ya aralıq anlaşılmadı", "تعذر فهم الرابط أو الرقم أو النطاق")
+              val onlyThis get() = t("Только этот", "Yalnız bu", "هذا فقط")
+              val cancelled get() = t("Отменено", "Ləğv edildi", "تم الإلغاء")
+              val preparing get() = t("Подготовка…", "Hazırlanır…", "جارٍ التحضير…")
+              val resume get() = t("Продолжить", "Davam et", "استئناف")
+              val notifChannel get() = t("Загрузка книг", "Kitabların yüklənməsi", "تنزيل الكتب")
+              val netFail get() = t("сбой сети", "şəbəkə xətası", "فشل الشبكة")
+
+              fun checking(id: Int) = t("Проверяю другие тома книги $id…", "$id kitabının digər cildləri yoxlanılır…", "جارٍ التحقق من أجزاء الكتاب $id…")
+              fun volsMsg(n: Int) = t("Найдено томов: $n.\nСкачать все тома по очереди или только этот том?", "Tapılan cildlər: $n.\nBütün cildlər növbə ilə yüklənsin, yoxsa yalnız bu cild?", "تم العثور على $n أجزاء.\nهل تريد تنزيل جميع الأجزاء بالتتابع أم هذا الجزء فقط؟")
+              fun allVols(n: Int) = t("Все тома ($n)", "Bütün cildlər ($n)", "كل الأجزاء ($n)")
+              fun queueOf(n: Int) = t("Очередь из $n томов…", "$n cildlik növbə…", "قائمة انتظار من $n أجزاء…")
+              fun pendingHead(title: String) = t("⚠ Незавершённая загрузка: $title", "⚠ Yarımçıq yükləmə: $title", "⚠ تنزيل غير مكتمل: $title")
+              fun pendingSub(done: Int, total: Int, err: String) =
+                  t("Томов: $done / $total", "Cildlər: $done / $total", "الأجزاء: $done / $total") +
+                      if (err.isNotEmpty()) " · $err" else t(" · прервано", " · yarımçıq qaldı", " · متوقف")
+              fun fetchingToc(id: Int) = t("Получаю оглавление книги $id…", "$id kitabının məlumatı alınır…", "جارٍ جلب فهرس الكتاب $id…")
+              fun downloading(done: Int, total: Int, pct: Int = -1): String {
+                  val base = t("Скачиваю: $done / $total", "Yüklənir: $done / $total", "جارٍ التنزيل: $done / $total")
+                  return if (pct >= 0) "$base ($pct%)" else base
+              }
+              fun retryPass(pass: Int, idx: Int, total: Int, p: Int) =
+                  t("Повтор $pass/2: $idx/$total (ص $p)", "Təkrar $pass/2: $idx/$total (ص $p)", "إعادة المحاولة $pass/2: $idx/$total (ص $p)")
+              fun cancelledCount(done: Int, total: Int) =
+                  t("Отменено (скачано: $done из $total)", "Ləğv edildi ($total cilddən $done yükləndi)", "تم الإلغاء (تم تنزيل $done من $total)")
+              fun savedSingle(folder: String) =
+                  t("Сохранено в Download/Libri/$folder", "Download/Libri/$folder qovluğuna saxlanıldı", "تم الحفظ في Download/Libri/$folder")
+              fun savedMulti(done: Int, total: Int, folder: String) =
+                  t("Скачано $done/$total → Download/Libri/$folder", "Yükləndi $done/$total → Download/Libri/$folder", "تم تنزيل $done/$total → Download/Libri/$folder")
+              fun errNet(done: Int, total: Int, msg: String) =
+                  t("Ошибка (скачано $done/$total): $msg", "Xəta ($done/$total yükləndi): $msg", "خطأ (تم تنزيل $done/$total): $msg")
+              fun pageErr(p: Int) =
+                  t("[Ошибка загрузки ص $p]", "[Yükləmə xətası ص $p]", "[خطأ في تحميل ص $p]")
+          }
+          LEOF
+
           cat > app/src/main/java/app/libri/DownloadService.kt <<'SVCEOF'
           package app.libri
 
@@ -229,7 +296,7 @@ jobs:
               override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
                   if (intent?.action == ACTION_CANCEL) {
                       cancelFlag.set(true)
-                      lastStatus = "Отменяю…"
+                      lastStatus = L.cancelling
                       notifyState(true, lastProgress, lastStatus, null, forceNotif = true)
                       return START_NOT_STICKY
                   }
@@ -261,11 +328,11 @@ jobs:
                   isRunning = true
                   lastProgress = 0
                   lastStatus = if (isResume) {
-                      "Возобновляю загрузку…"
+                      L.resuming
                   } else if (ids.size == 1) {
-                      "Получаю оглавление книги ${ids[0]}…"
+                      L.fetchingToc(ids[0])
                   } else {
-                      "Очередь из ${ids.size} томов…"
+                      L.queueOf(ids.size)
                   }
 
                   val initNotif = buildNotif(lastStatus, 0, true)
@@ -284,7 +351,7 @@ jobs:
                   if (Build.VERSION.SDK_INT >= 26) {
                       val nm = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
                       if (nm.getNotificationChannel(CH_ID) == null) {
-                          val ch = NotificationChannel(CH_ID, "Загрузка книг", NotificationManager.IMPORTANCE_LOW)
+                          val ch = NotificationChannel(CH_ID, L.notifChannel, NotificationManager.IMPORTANCE_LOW)
                           ch.setShowBadge(false)
                           nm.createNotificationChannel(ch)
                       }
@@ -322,10 +389,10 @@ jobs:
                       .setOnlyAlertOnce(true)
                       .setProgress(100, pct, indet)
                   if (Build.VERSION.SDK_INT >= 23) {
-                      b.addAction(Notification.Action.Builder(null, "Отмена", cancelPi).build())
+                      b.addAction(Notification.Action.Builder(null, L.cancel, cancelPi).build())
                   } else {
                       @Suppress("DEPRECATION")
-                      b.addAction(android.R.drawable.ic_menu_close_clear_cancel, "Отмена", cancelPi)
+                      b.addAction(android.R.drawable.ic_menu_close_clear_cancel, L.cancel, cancelPi)
                   }
                   return b.build()
               }
@@ -462,10 +529,10 @@ jobs:
                       if (cancelFlag.get()) {
                           pendingFile.delete()
                           tmpFile.delete()
-                          finalMsg = "Отменено (скачано: ${doneIds.size} из ${ids.size})"
+                          finalMsg = L.cancelledCount(doneIds.size, ids.size)
                       } else {
                           if (mergeMode && doneIds.isNotEmpty() && tmpFile.exists()) {
-                              val fullTitle = "$mergedTitle (${doneIds.size} т.)"
+                              val fullTitle = "$mergedTitle (${doneIds.size})"
                               val html = renderBook("merged_${ids.first()}", fullTitle, mergedAuthor, mergedPages, tmpFile.readText())
                               val f = File(filesDir, "book${ids.first()}_all.html")
                               f.writeText(html)
@@ -475,18 +542,18 @@ jobs:
                           pendingFile.delete()
                           tmpFile.delete()
                           finalMsg = if (ids.size == 1) {
-                              "Сохранено в Download/Libri/$exportFolder"
+                              L.savedSingle(exportFolder)
                           } else {
-                              "Скачано ${doneIds.size}/${ids.size} → Download/Libri/$exportFolder"
+                              L.savedMulti(doneIds.size, ids.size, exportFolder)
                           }
                           if ((ids.size == 1 || mergeMode) && lastSaved != null) {
                               openFile = lastSaved
                           }
                       }
                   } catch (e: Exception) {
-                      val err = e.message ?: "сбой сети"
+                      val err = e.message ?: L.netFail
                       savePending(err)
-                      finalMsg = "Ошибка (скачано ${doneIds.size}/${ids.size}): $err"
+                      finalMsg = L.errNet(doneIds.size, ids.size, err)
                   } finally {
                       isRunning = false
                       lastStatus = finalMsg
@@ -707,7 +774,7 @@ jobs:
                   val doneCounter = AtomicInteger(1)
                   val failedPages = java.util.Collections.synchronizedList(mutableListOf<Int>())
                   val initPct = (100 / total.coerceAtLeast(1)).coerceIn(0, 100)
-                  notifyState(true, initPct, "$prefix$title\nСкачиваю: 1 / $total", null, forceNotif = true)
+                  notifyState(true, initPct, "$prefix$title\n${L.downloading(1, total)}", null, forceNotif = true)
 
                   if (total > 1) {
                       val pool = Executors.newFixedThreadPool(4)
@@ -721,11 +788,11 @@ jobs:
                                       throw e
                                   } catch (_: Exception) {
                                       failedPages.add(p)
-                                      "<section class=\"leaf\" id=\"p$p\"><span class=\"folio\">ص $p</span><p class=\"mt\">[Ошибка загрузки ص $p]</p></section>"
+                                      "<section class=\"leaf\" id=\"p$p\"><span class=\"folio\">ص $p</span><p class=\"mt\">${L.pageErr(p)}</p></section>"
                                   }
                                   val done = doneCounter.incrementAndGet()
                                   val pct = ((done * 100) / total).coerceIn(0, 100)
-                                  notifyState(true, pct, "$prefix$title\nСкачиваю: $done / $total ($pct%)", null, forceNotif = (done == total))
+                                  notifyState(true, pct, "$prefix$title\n${L.downloading(done, total, pct)}", null, forceNotif = (done == total))
                                   Thread.sleep(40)
                                   chunk
                               })
@@ -746,7 +813,7 @@ jobs:
                           val pauseMs = if (pass == 1) 300L else 1000L
                           for ((rIdx, p) in remaining.withIndex()) {
                               if (cancelFlag.get()) break
-                              notifyState(true, 99, "$prefix$title\nПовтор $pass/2: ${rIdx + 1}/${remaining.size} (ص $p)", null, forceNotif = true)
+                              notifyState(true, 99, "$prefix$title\n${L.retryPass(pass, rIdx + 1, remaining.size, p)}", null, forceNotif = true)
                               Thread.sleep(pauseMs)
                               try {
                                   pageChunks[p] = fetchPageChunk(id, p)
@@ -873,14 +940,14 @@ jobs:
                       setPadding(dp(4), 0, 0, dp(4))
                   }
                   val sub = TextView(this).apply {
-                      text = "Офлайн-читалка книг в стиле Emerald"
+                      text = L.sub
                       textSize = 13f
                       setTextColor(mutCol)
                       setPadding(dp(4), 0, 0, dp(16))
                   }
 
                   input = EditText(this).apply {
-                      hint = "Ссылка, ID, список (5176, 5177) или диапазон (5176-5198)"
+                      hint = L.hint
                       setHintTextColor(mutCol)
                       setTextColor(fgCol)
                       minLines = 2
@@ -894,7 +961,7 @@ jobs:
                       setPadding(0, dp(10), 0, dp(8))
                   }
                   btnDownload = Button(this).apply {
-                      text = "Скачать и открыть"
+                      text = L.download
                       isAllCaps = false
                       setTextColor(Color.parseColor("#042016"))
                       textSize = 15f
@@ -902,7 +969,7 @@ jobs:
                       layoutParams = LinearLayout.LayoutParams(0, dp(46), 1f)
                   }
                   btnCancel = Button(this).apply {
-                      text = "Отмена"
+                      text = L.cancel
                       isAllCaps = false
                       setTextColor(fgCol)
                       background = pillBg(surCol, 24, lineCol)
@@ -915,7 +982,7 @@ jobs:
                   btnRow.addView(btnCancel)
 
                   cbMerge = CheckBox(this).apply {
-                      text = "Объединить в один файл"
+                      text = L.merge
                       setTextColor(fgCol)
                       textSize = 14f
                       setPadding(0, dp(2), 0, dp(4))
@@ -928,14 +995,14 @@ jobs:
                   }
 
                   status = TextView(this).apply {
-                      text = "Вставьте ссылку или ID книги"
+                      text = L.idle
                       textSize = 13f
                       setTextColor(mutCol)
                       setPadding(dp(4), dp(4), dp(4), dp(14))
                   }
 
                   val listTitle = TextView(this).apply {
-                      text = "Скачанные книги"
+                      text = L.listTitle
                       textSize = 15f
                       setTextColor(fgCol)
                       setPadding(dp(4), dp(4), dp(4), dp(8))
@@ -972,7 +1039,15 @@ jobs:
                       settings.userAgentString = settings.userAgentString +
                           (if (dark) " AppThemeDark" else " AppThemeLight")
                       webChromeClient = WebChromeClient()
-                      webViewClient = WebViewClient()
+                      webViewClient = object : WebViewClient() {
+                          override fun onPageFinished(view: WebView?, url: String?) {
+                              super.onPageFinished(view, url)
+                              view?.evaluateJavascript(
+                                  "(function(){var s=document.createElement('style');s.textContent='.wrap{width:100%!important}';document.head.appendChild(s);if(!window.__libriW){window.__libriW=1;var oa=window.apply;if(typeof oa==='function'){window.apply=function(){oa();if(window.S&&+S.wd>=980)document.documentElement.style.setProperty('--wd','100%')};window.apply()}}})()",
+                                  null
+                              )
+                          }
+                      }
                       addJavascriptInterface(object {
                           @JavascriptInterface
                           fun goLibrary() {
@@ -1015,7 +1090,7 @@ jobs:
                   btnDownload.setOnClickListener { if (!DownloadService.isRunning) go() }
                   btnCancel.setOnClickListener {
                       DownloadService.cancel(this)
-                      status.text = "Отменяю…"
+                      status.text = L.cancelling
                   }
                   if (Build.VERSION.SDK_INT >= 33 &&
                       checkSelfPermission(android.Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
@@ -1124,26 +1199,26 @@ jobs:
                               ).apply { bottomMargin = dp(10) }
                           }
                           val pHead = TextView(this).apply {
-                              text = "⚠ Незавершённая загрузка: $pTitle"
+                              text = L.pendingHead(pTitle)
                               textSize = 14f
                               setTextColor(fgCol)
                           }
                           val pSub = TextView(this).apply {
-                              text = "Томов: $doneV / $totalV" + if (pErr.isNotEmpty()) " · $pErr" else " · прервано"
+                              text = L.pendingSub(doneV, totalV, pErr)
                               textSize = 12f
                               setTextColor(mutCol)
                               setPadding(0, dp(2), 0, dp(8))
                           }
                           val pBtns = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
                           val btnRes = Button(this).apply {
-                              text = "Продолжить"
+                              text = L.resume
                               isAllCaps = false
                               textSize = 13f
                               setTextColor(Color.parseColor("#042016"))
                               background = pillBg(emerald, 20)
                               layoutParams = LinearLayout.LayoutParams(0, dp(36), 1f)
                               setOnClickListener {
-                                  applyDownloadState(true, 0, "Возобновляю загрузку…")
+                                  applyDownloadState(true, 0, L.resuming)
                                   DownloadService.resume(this@MainActivity)
                               }
                           }
@@ -1176,7 +1251,7 @@ jobs:
 
                   if (fs.isEmpty()) {
                       val empty = TextView(this).apply {
-                          text = "Пока нет скачанных книг."
+                          text = L.emptyList
                           textSize = 13f
                           setTextColor(mutCol)
                           setPadding(dp(4), dp(4), dp(4), dp(4))
@@ -1349,13 +1424,13 @@ jobs:
               private fun go() {
                   val ids = parseBookIds(input.text.toString())
                   if (ids.isEmpty()) {
-                      status.text = "Не понял ссылку, номер или диапазон"
+                      status.text = L.badInput
                       return
                   }
                   if (ids.size == 1) {
                       val singleId = ids[0]
                       btnDownload.isEnabled = false
-                      status.text = "Проверяю другие тома книги $singleId…"
+                      status.text = L.checking(singleId)
                       Thread {
                           val found = findBookVolumes(singleId)
                           runOnUiThread {
@@ -1363,16 +1438,16 @@ jobs:
                                   val (bookTitle, vols) = found
                                   AlertDialog.Builder(this)
                                       .setTitle(bookTitle)
-                                      .setMessage("Найдено томов: ${vols.size}.\nСкачать все тома по очереди или только этот том?")
-                                      .setPositiveButton("Все тома (${vols.size})") { _, _ ->
+                                      .setMessage(L.volsMsg(vols.size))
+                                      .setPositiveButton(L.allVols(vols.size)) { _, _ ->
                                           startQueueDownload(vols.map { it.id })
                                       }
-                                      .setNegativeButton("Только этот") { _, _ ->
+                                      .setNegativeButton(L.onlyThis) { _, _ ->
                                           startQueueDownload(listOf(singleId))
                                       }
                                       .setOnCancelListener {
                                           btnDownload.isEnabled = true
-                                          status.text = "Отменено"
+                                          status.text = L.cancelled
                                       }
                                       .show()
                               } else {
@@ -1387,7 +1462,7 @@ jobs:
 
               private fun startQueueDownload(ids: List<Int>) {
                   val mergeMode = cbMerge.isChecked && ids.size > 1
-                  applyDownloadState(true, 0, if (ids.size == 1) "Подготовка…" else "Очередь из ${ids.size} томов…")
+                  applyDownloadState(true, 0, if (ids.size == 1) L.preparing else L.queueOf(ids.size))
                   DownloadService.start(this, ids, mergeMode)
               }
           }
@@ -1439,7 +1514,7 @@ jobs:
           .searchbar input{flex:1;min-width:100px;padding:8px 14px;border-radius:99px;border:1px solid var(--line);
             background:var(--card);color:var(--fg);font-size:14px;font-family:inherit}
           .searchbar button{padding:7px 12px;border-radius:99px;border:1px solid var(--line);background:var(--card);color:var(--fg);font-size:13px}
-          .wrap{max-width:var(--wd);margin:0 auto;padding:14px 12px}
+          .wrap{max-width:var(--wd);width:100%;margin:0 auto;padding:14px 12px}
           .hero{border:1px solid var(--line);border-radius:20px;padding:16px 18px;margin-bottom:14px;background:var(--card)}
           .hero h1{margin:0 0 6px;font-size:1.35em;color:var(--ac);line-height:1.45}
           .hero .au{color:var(--fg);font-weight:700;font-size:.92em}
