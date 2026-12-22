@@ -181,6 +181,11 @@ jobs:
               val notifChannel get() = t("Загрузка книг", "Kitabların yüklənməsi", "تنزيل الكتب")
               val netFail get() = t("сбой сети", "şəbəkə xətası", "فشل الشبكة")
 
+              fun searching(q: String) = t("Ищу «$q»…", "«$q» axtarılır…", "جارٍ البحث عن «$q»…")
+              fun nothingFound(q: String) = t("Ничего не найдено по «$q»", "«$q» üzrə heç nə tapılmadı", "لم يتم العثور على نتائج لـ «$q»")
+              fun searchTitle(n: Int) = t("Найдено книг: $n", "Tapılan kitablar: $n", "تم العثور على $n كتاب")
+              fun selectedBook(title: String) = t("Выбрано: $title", "Seçildi: $title", "تم اختيار: $title")
+
               fun checking(id: Int) = t("Проверяю другие тома книги $id…", "$id kitabının digər cildləri yoxlanılır…", "جارٍ التحقق من أجزاء الكتاب $id…")
               fun volsMsg(n: Int) = t("Найдено томов: $n.\nСкачать все тома по очереди или только этот том?", "Tapılan cildlər: $n.\nBütün cildlər növbə ilə yüklənsin, yoxsa yalnız bu cild?", "تم العثور على $n أجزاء.\nهل تريد تنزيل جميع الأجزاء بالتتابع أم هذا الجزء فقط؟")
               fun allVols(n: Int) = t("Все тома ($n)", "Bütün cildlər ($n)", "كل الأجزاء ($n)")
@@ -507,7 +512,7 @@ jobs:
                           if (mergeMode) {
                               mergedPages += book.pages
                               val vNum = idx + 1
-                              val tpl = StringBuilder("<template class=\"vol-tpl\" data-vol=\"$vNum\" data-title=\"")
+                              val tpl = StringBuilder("<template class=\"vol-tpl\" data-vol=\"$vNum\" data-bid=\"$id\" data-title=\"")
                                   .append(esc(book.title)).append("\" data-pages=\"${book.pages}\">")
                                   .append(book.body)
                                   .append("</template>")
@@ -968,6 +973,14 @@ jobs:
                       background = pillBg(emerald, 24)
                       layoutParams = LinearLayout.LayoutParams(0, dp(46), 1f)
                   }
+                  val btnSearchBook = Button(this).apply {
+                      text = "🔍"
+                      isAllCaps = false
+                      textSize = 16f
+                      setTextColor(fgCol)
+                      background = pillBg(surCol, 24, lineCol)
+                      layoutParams = LinearLayout.LayoutParams(dp(46), dp(46)).apply { marginStart = dp(8) }
+                  }
                   btnCancel = Button(this).apply {
                       text = L.cancel
                       isAllCaps = false
@@ -979,6 +992,7 @@ jobs:
                       ).apply { marginStart = dp(8) }
                   }
                   btnRow.addView(btnDownload)
+                  btnRow.addView(btnSearchBook)
                   btnRow.addView(btnCancel)
 
                   cbMerge = CheckBox(this).apply {
@@ -1088,6 +1102,11 @@ jobs:
                   setContentView(root)
 
                   btnDownload.setOnClickListener { if (!DownloadService.isRunning) go() }
+                  btnSearchBook.setOnClickListener {
+                      val q = input.text.toString().trim()
+                      if (q.isNotEmpty() && !DownloadService.isRunning) searchBooks(q)
+                      else status.text = L.badInput
+                  }
                   btnCancel.setOnClickListener {
                       DownloadService.cancel(this)
                       status.text = L.cancelling
@@ -1421,10 +1440,65 @@ jobs:
                   }.getOrNull()
               }
 
+              private fun searchBooks(query: String) {
+                  status.text = L.searching(query)
+                  Thread {
+                      val items = mutableListOf<Triple<Int, String, String>>()
+                      runCatching {
+                          val res = postJson(
+                              "https://grpc.ablibrary.net/ablibrary.services.book_service.BookService/List",
+                              JSONObject()
+                                  .put("query", query)
+                                  .put("pagination", JSONObject().put("page", 1).put("perPage", 30))
+                          )
+                          val arr = res.optJSONArray("books") ?: return@runCatching
+                          for (i in 0 until arr.length()) {
+                              val b = arr.getJSONObject(i)
+                              val bid = b.optString("id", "").toIntOrNull() ?: continue
+                              val ttl = b.optString("title", "").trim().ifEmpty { "كتاب $bid" }
+                              val vol = b.optInt("volumeNumber", 0)
+                              val contribs = b.optJSONArray("contributors")
+                              val auth = if (contribs != null && contribs.length() > 0) {
+                                  val c0 = contribs.getJSONObject(0)
+                                  c0.optString("name", "").ifEmpty {
+                                      c0.optJSONObject("contributor")?.optString("name", "") ?: ""
+                                  }
+                              } else ""
+                              val label = buildString {
+                                  append(ttl)
+                                  if (vol > 0) append(" — ج ").append(vol)
+                                  if (auth.isNotEmpty()) append("\n").append(auth)
+                              }
+                              items.add(Triple(bid, ttl, label))
+                          }
+                      }
+                      runOnUiThread {
+                          if (items.isEmpty()) {
+                              status.text = L.nothingFound(query)
+                              return@runOnUiThread
+                          }
+                          val labels = items.map { it.third }.toTypedArray()
+                          AlertDialog.Builder(this)
+                              .setTitle(L.searchTitle(items.size))
+                              .setItems(labels) { _, which ->
+                                  val picked = items[which]
+                                  input.setText("https://ablibrary.net/books/${picked.first}")
+                                  status.text = L.selectedBook(picked.second)
+                              }
+                              .show()
+                      }
+                  }.start()
+              }
+
               private fun go() {
-                  val ids = parseBookIds(input.text.toString())
+                  val raw = input.text.toString().trim()
+                  val ids = parseBookIds(raw)
                   if (ids.isEmpty()) {
-                      status.text = L.badInput
+                      if (raw.length >= 2 && !raw.all { it.isDigit() || it in ",- " }) {
+                          searchBooks(raw)
+                      } else {
+                          status.text = L.badInput
+                      }
                       return
                   }
                   if (ids.size == 1) {
@@ -1623,6 +1697,7 @@ jobs:
             <button class="pr" id="copyMasdar">نسخ مع المصدر</button>
             <button id="copyPlain">نسخ</button>
             <button id="shareMasdar">مشاركة</button>
+            <button id="shareLink">مشاركة + رابط</button>
           </div>
           <div id="toast"></div>
 
@@ -1943,16 +2018,32 @@ jobs:
           g('q').onkeydown=function(e){if(e.key==='Enter'){e.preventDefault();find()}};
           g('nx').onclick=function(){goH(HI+1)};g('pv').onclick=function(){goH(HI-1)};
 
-          function selectedWithMasdar(withSrc){
+          function selectedWithMasdar(withSrc, withLink){
             var sel=window.getSelection();
             var txt=sel?sel.toString().trim():'';
             if(!txt)return '';
             if(!withSrc)return txt;
             var node=sel.anchorNode; if(node && node.nodeType===3) node=node.parentElement;
             var leaf=node?node.closest('.leaf'):null;
-            var p=leaf?leaf.id.replace('p','ص '):currentPageLabel().replace('p','ص ');
+            var pId=leaf?leaf.id:currentPageLabel();
+            var pNum=pId.replace('p','');
+            var p='ص '+pNum;
             var vTitle=isMultiVol && curVol>0 ? (BTITLE+' — الجزء '+curVol) : BTITLE;
-            return txt+'\n\nالمصدر: '+vTitle+(BAUTH?(' ('+BAUTH+')'):'')+' — '+p;
+            var out=txt+'\n\nالمصدر: '+vTitle+(BAUTH?(' ('+BAUTH+')'):'')+' — '+p;
+            if(withLink){
+              var bid='';
+              if(isMultiVol && curVol>0){
+                var tpl=volTpls.find(function(t){return +t.dataset.vol===curVol});
+                if(tpl && tpl.dataset.bid) bid=tpl.dataset.bid;
+              }else if(/^\d+$/.test(BID)){bid=BID}
+              if(bid){
+                var clean=txt.replace(/\s+/g,' ').trim();
+                var words=clean.split(' ').slice(0,5).join(' ');
+                var url='https://ablibrary.net/books/'+bid+'?page='+pNum+'&query='+encodeURIComponent(words)+'#:~:text='+encodeURIComponent(words);
+                out+='\n'+url;
+              }
+            }
+            return out;
           }
           document.addEventListener('selectionchange',function(){
             var txt=window.getSelection()?window.getSelection().toString().trim():'';
@@ -1970,15 +2061,16 @@ jobs:
             var ta=document.createElement('textarea');ta.value=t;ta.style.position='fixed';ta.style.opacity='0';
             document.body.appendChild(ta);ta.select();try{document.execCommand('copy');toast(msg)}catch(e){}document.body.removeChild(ta);
           }
-          g('copyMasdar').onclick=function(){copyAny(selectedWithMasdar(true),'تم النسخ مع المصدر')};
-          g('copyPlain').onclick=function(){copyAny(selectedWithMasdar(false),'تم النسخ')};
-          g('shareMasdar').onclick=function(){
-            var t=selectedWithMasdar(true);
+          g('copyMasdar').onclick=function(){copyAny(selectedWithMasdar(true,false),'تم النسخ مع المصدر')};
+          g('copyPlain').onclick=function(){copyAny(selectedWithMasdar(false,false),'تم النسخ')};
+          function shareTextAny(t){
             if(!t)return;
             if(window.LibriNative){window.LibriNative.shareText(t)}
             else if(navigator.share){navigator.share({text:t}).catch(function(){})}
             else{copyAny(t,'تم النسخ')}
-          };
+          }
+          g('shareMasdar').onclick=function(){shareTextAny(selectedWithMasdar(true,false))};
+          g('shareLink').onclick=function(){shareTextAny(selectedWithMasdar(true,true))};
 
           var lastY=0, bar=g('appbar'), histTm=null;
           addEventListener('scroll',function(){
