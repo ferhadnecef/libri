@@ -214,6 +214,7 @@ jobs:
               val noFilesToAppend get() = t("Нет сохранённых файлов для добавления", "Əlavə etmək üçün fayl yoxdur", "لا توجد ملفات محفوظة للإضافة إليها")
               val actShare get() = t("Отправить", "Göndər", "إرسال")
               val actRename get() = t("Переименовать", "Adını dəyiş", "إعادة تسمية")
+              val actRedownload get() = t("Перекачать", "Yenidən yüklə", "إعادة التنزيل")
               val actFav get() = t("Избранное", "Seçilmişlər", "المفضلة")
               val actDelete get() = t("Удалить", "Sil", "حذف")
               val save get() = t("Сохранить", "Saxla", "حفظ")
@@ -1161,6 +1162,7 @@ jobs:
               private lateinit var list: LinearLayout
               private lateinit var selectionBar: LinearLayout
               private lateinit var btnSelRename: ImageButton
+              private lateinit var btnSelRedl: ImageButton
               private val selectedFiles = linkedSetOf<String>()
               private var pendingOpenVol = 0
               private var pendingOpenPage: String? = null
@@ -1509,6 +1511,8 @@ jobs:
                   selectionBar.addView(barIconBtn(0, fgCol, L.actShare) { shareSelected() })
                   btnSelRename = barIconBtn(1, fgCol, L.actRename) { renameSelected() }
                   selectionBar.addView(btnSelRename)
+                  btnSelRedl = barIconBtn(4, fgCol, L.actRedownload) { redownloadSelected() }
+                  selectionBar.addView(btnSelRedl)
                   selectionBar.addView(barIconBtn(2, emerald, L.actFav) { toggleFavSelected() })
                   selectionBar.addView(barIconBtn(3, Color.parseColor("#EF4444"), L.actDelete) { deleteSelected() })
 
@@ -1799,6 +1803,7 @@ jobs:
                   selectedFiles.retainAll(existingNames)
                   selectionBar.visibility = if (selectedFiles.isEmpty()) View.GONE else View.VISIBLE
                   btnSelRename.visibility = if (selectedFiles.size == 1) View.VISIBLE else View.GONE
+                  btnSelRedl.visibility = if (selectedFiles.size == 1) View.VISIBLE else View.GONE
 
                   if (fs.isEmpty()) {
                       val empty = TextView(this).apply {
@@ -1947,12 +1952,17 @@ jobs:
                               }
                               c.drawPath(star, p)
                           }
-                          else -> {
+                          3 -> {
                               c.drawLine(l + w * 0.16f, t + h * 0.26f, l + w * 0.84f, t + h * 0.26f, p)
                               c.drawLine(l + w * 0.36f, t + h * 0.14f, l + w * 0.64f, t + h * 0.14f, p)
                               c.drawRect(l + w * 0.24f, t + h * 0.26f, l + w * 0.76f, t + h * 0.86f, p)
                               c.drawLine(l + w * 0.42f, t + h * 0.42f, l + w * 0.42f, t + h * 0.70f, p)
                               c.drawLine(l + w * 0.58f, t + h * 0.42f, l + w * 0.58f, t + h * 0.70f, p)
+                          }
+                          else -> {
+                              c.drawArc(l + w * 0.16f, t + h * 0.16f, l + w * 0.84f, t + h * 0.84f, -40f, 285f, false, p)
+                              c.drawLine(l + w * 0.74f, t + h * 0.14f, l + w * 0.78f, t + h * 0.34f, p)
+                              c.drawLine(l + w * 0.58f, t + h * 0.32f, l + w * 0.78f, t + h * 0.34f, p)
                           }
                       }
                   }
@@ -1960,6 +1970,26 @@ jobs:
                   override fun setColorFilter(cf: ColorFilter?) { p.colorFilter = cf }
                   @Suppress("DEPRECATION")
                   override fun getOpacity(): Int = PixelFormat.TRANSLUCENT
+              }
+
+              private fun redownloadSelected() {
+                  if (DownloadService.isRunning) return
+                  val name = selectedFiles.firstOrNull() ?: return
+                  val f = File(filesDir, name)
+                  if (!f.exists()) return
+                  val (_, idsLabel) = readBookMeta(f)
+                  var ids = parseBookIds(idsLabel)
+                  if (ids.isEmpty()) {
+                      ids = runCatching {
+                          Regex("data-bid=\"(\\d+)\"").findAll(f.readText())
+                              .mapNotNull { it.groupValues[1].toIntOrNull() }.distinct().toList()
+                      }.getOrDefault(emptyList())
+                  }
+                  if (ids.isEmpty()) return
+                  selectedFiles.clear()
+                  refresh()
+                  applyDownloadState(true, 0, if (ids.size == 1) L.preparing else L.queueOf(ids.size))
+                  DownloadService.start(this, ids, ids.size > 1)
               }
 
               private fun renameSelected() {
