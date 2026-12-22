@@ -3689,14 +3689,14 @@ jobs:
             var bookName=((tpl && tpl.dataset.title) ? tpl.dataset.title : BTITLE).replace(/\s*Vol\.\s*\d+/gi,'').trim();
             var bookAuth=(tpl && tpl.dataset.author!==undefined && tpl.dataset.author!=='') ? tpl.dataset.author : BAUTH;
             var vLbl=(tpl && tpl.dataset.vnum) ? tpl.dataset.vnum : ((!isMultiVol && BVOL) ? BVOL : '');
-            var vTitle=(vLbl && bookName.indexOf(vLbl)<0) ? (bookName+' — '+vLbl) : bookName;
-            var out=txt+'\n\nالمصدر: '+vTitle+(bookAuth?(' ('+bookAuth+')'):'')+' — '+p;
+            var volPart=(vLbl && bookName.indexOf(vLbl)<0) ? (' — '+vLbl) : '';
+            var out=txt+'\n\nالمصدر: '+bookName+(bookAuth?(' ('+bookAuth+')'):'')+volPart+' — '+p;
             if(withLink){
               var bid=(tpl && tpl.dataset.bid) ? tpl.dataset.bid : (/^\d+$/.test(BID) ? BID : '');
               if(bid){
                 var clean=txt.replace(/\s+/g,' ').trim();
-                var words=clean.split(' ').slice(0,5).join(' ');
-                var url='https://ablibrary.net/books/'+bid+'?page='+pNum+'&query='+encodeURIComponent(words)+'#:~:text='+encodeURIComponent(words);
+                var words=clean.split(' ').slice(0,3).join(' ');
+                var url='https://ablibrary.net/books/'+bid+'?page='+pNum+'#:~:text='+encodeURIComponent(words);
                 out+='\n'+url;
               }
             }
