@@ -1279,7 +1279,7 @@ jobs:
                                   "setTimeout(function(){window.__fromGlobalSearch=true;var pv=$pv,pp=$pEsc,pq=$qEsc;if(typeof openVolume==='function'&&typeof isMultiVol!=='undefined'&&isMultiVol&&pv>0){openVolume(pv,0,pp)}else{var pe=document.getElementById(pp);if(pe)pe.scrollIntoView({block:'center'})}if(pq&&typeof nz==='function'){setTimeout(function(){var nq=nz(pq.trim());var scope=document.getElementById(pp)||document.getElementById('readArea');if(scope){var els=scope.querySelectorAll('.mt,.rub,.bayt,.ep');for(var i=0;i<els.length;i++){if(nz(els[i].textContent).indexOf(nq)>=0){els[i].classList.add('hit');els[i].scrollIntoView({block:'center'});break}}}},120)}},80);"
                               } else ""
                               view?.evaluateJavascript(
-                                  "(function(){var s=document.createElement('style');s.textContent='.wrap{width:100%!important}';document.head.appendChild(s);if(!window.__libriW){window.__libriW=1;var oa=window.apply;if(typeof oa==='function'){window.apply=function(){oa();if(window.S&&+S.wd>=980)document.documentElement.style.setProperty('--wd','100%')};window.apply()}}$jumpJs})()",
+                                  "(function(){var s=document.createElement('style');s.textContent='.wrap{width:100%!important}.hit{outline:2px solid var(--ac)!important;outline-offset:3px!important;background:var(--ac-soft)!important;color:var(--fg)!important;border-radius:10px!important;padding:4px 8px!important}';document.head.appendChild(s);if(!window.__libriW){window.__libriW=1;var oa=window.apply;if(typeof oa==='function'){window.apply=function(){oa();if(window.S){var w=+S.wd;document.documentElement.style.setProperty('--wd',w>=980?'100%':(w<=560?'min(520px,78%)':'min(740px,92%)'))}};window.apply()}}$jumpJs})()",
                                   null
                               )
                           }
@@ -1788,15 +1788,59 @@ jobs:
               private fun showSearchResultsDialog() {
                   val hits = lastSearchHits
                   if (hits.isEmpty()) return
-                  AlertDialog.Builder(this)
+                  val dark = isDarkMode()
+                  val surCol = if (dark) Color.parseColor("#0F1512") else Color.parseColor("#FFFFFF")
+                  val fgCol = if (dark) Color.parseColor("#ECFDF5") else Color.parseColor("#1D1D1B")
+                  val lineCol = if (dark) Color.parseColor("#1E2D26") else Color.parseColor("#DCD8CC")
+                  val emerald = Color.parseColor("#10B981")
+
+                  val box = LinearLayout(this).apply {
+                      orientation = LinearLayout.VERTICAL
+                      setPadding(dp(14), dp(10), dp(14), dp(6))
+                  }
+                  val sv = ScrollView(this).apply { addView(box) }
+                  val dlg = AlertDialog.Builder(this)
                       .setTitle(L.searchHitsTitle(hits.size))
-                      .setItems(hits.map { it.label }.toTypedArray()) { _, which ->
-                          val h = hits[which]
-                          reopenSearchOnClose = true
-                          open(h.file, h.vol, h.page, lastSearchQuery)
-                      }
+                      .setView(sv)
                       .setNegativeButton(L.cancel, null)
-                      .show()
+                      .create()
+
+                  for (h in hits) {
+                      val parts = h.label.split("\n", limit = 2)
+                      val card = LinearLayout(this).apply {
+                          orientation = LinearLayout.VERTICAL
+                          setPadding(dp(14), dp(10), dp(14), dp(10))
+                          background = pillBg(surCol, 20, lineCol)
+                          layoutParams = LinearLayout.LayoutParams(
+                              LinearLayout.LayoutParams.MATCH_PARENT,
+                              LinearLayout.LayoutParams.WRAP_CONTENT
+                          ).apply { bottomMargin = dp(8) }
+                          setOnClickListener {
+                              dlg.dismiss()
+                              reopenSearchOnClose = true
+                              open(h.file, h.vol, h.page, lastSearchQuery)
+                          }
+                      }
+                      val metaTv = TextView(this).apply {
+                          text = parts.getOrNull(0) ?: ""
+                          textSize = 12f
+                          setSingleLine(true)
+                          ellipsize = TextUtils.TruncateAt.END
+                          setTextColor(emerald)
+                      }
+                      val snipTv = TextView(this).apply {
+                          text = parts.getOrNull(1) ?: ""
+                          textSize = 13.5f
+                          maxLines = 3
+                          ellipsize = TextUtils.TruncateAt.END
+                          setTextColor(fgCol)
+                          setPadding(0, dp(3), 0, 0)
+                      }
+                      card.addView(metaTv)
+                      card.addView(snipTv)
+                      box.addView(card)
+                  }
+                  dlg.show()
               }
 
               private fun open(f: File, vol: Int = 0, pageId: String? = null, query: String? = null) {
@@ -2102,7 +2146,7 @@ jobs:
           .grp>summary{cursor:pointer;padding:8px 12px;list-style:none;font-family:system-ui,sans-serif;font-size:13px;color:var(--ac);font-weight:700}
           .grp>summary::-webkit-details-marker{display:none}
           .ep{margin:.3em 0;padding:0 12px;font-size:.86em;text-align:var(--align);color:var(--mut)}
-          .hit{outline:2px solid var(--ac);outline-offset:2px;background:var(--hl);color:#111}
+          .hit{outline:2px solid var(--ac);outline-offset:3px;background:var(--ac-soft);color:var(--fg);border-radius:10px;padding:4px 8px}
           .drawer-bg{position:fixed;inset:0;z-index:50;background:rgba(0,0,0,.45);display:none;justify-content:flex-end}
           .drawer-bg.open{display:flex}
           .drawer{width:min(360px,88vw);height:100%;background:var(--card);border-inline-start:1px solid var(--line);
@@ -2267,7 +2311,7 @@ jobs:
             document.documentElement.setAttribute('data-theme',rt);
             document.documentElement.style.setProperty('--fs',S.fs+'px');
             document.documentElement.style.setProperty('--lh',S.lh);
-            document.documentElement.style.setProperty('--wd',+S.wd>=980?'100%':S.wd+'px');
+            document.documentElement.style.setProperty('--wd',+S.wd>=980?'100%':(+S.wd<=560?'min(520px,78%)':'min(740px,92%)'));
             document.documentElement.style.setProperty('--align',S.align);
             var ff=S.font==='system'?'system-ui,sans-serif':(S.font==='simple'?"'LibriSimple','Cairo','Noto Sans Arabic',sans-serif":"'LibriBook','Amiri','Noto Naskh Arabic',serif");
             document.documentElement.style.setProperty('--ff',ff);
