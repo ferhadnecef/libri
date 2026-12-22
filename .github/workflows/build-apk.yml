@@ -2,6 +2,8 @@ name: build-apk
 on:
   workflow_dispatch:
   push:
+permissions:
+  contents: write
 jobs:
   build:
     runs-on: ubuntu-latest
@@ -13,19 +15,19 @@ jobs:
           java-version: 17
       - name: create project
         run: |
-          mkdir -p app/src/main/java/app/libri app/src/main/assets
+          mkdir -p app/src/main/java/app/libri app/src/main/assets app/src/main/res/drawable app/src/main/res/mipmap-anydpi-v26
           cat > settings.gradle <<'SETEOF'
           pluginManagement { repositories { google(); mavenCentral(); gradlePluginPortal() } }
           dependencyResolutionManagement { repositories { google(); mavenCentral() } }
           rootProject.name = "libri"
           include ":app"
           SETEOF
-          cat > build.gradle <<'ROOTEOf'
+          cat > build.gradle <<'ROOTEOF'
           plugins {
             id "com.android.application" version "8.2.2" apply false
             id "org.jetbrains.kotlin.android" version "1.9.22" apply false
           }
-          ROOTEOf
+          ROOTEOF
           cat > app/build.gradle <<'APPEOF'
           plugins {
             id "com.android.application"
@@ -38,8 +40,8 @@ jobs:
               applicationId "app.libri"
               minSdk 24
               targetSdk 34
-              versionCode 1
-              versionName "1.0"
+              versionCode = (System.getenv("VERSION_CODE") ?: "1").toInteger()
+              versionName "1.1"
             }
             compileOptions {
               sourceCompatibility JavaVersion.VERSION_1_8
@@ -68,14 +70,51 @@ jobs:
           }
           dependencies { implementation "org.jsoup:jsoup:1.17.2" }
           APPEOF
+
+          cat > app/src/main/res/drawable/ic_launcher_bg.xml <<'BGEOF'
+          <vector xmlns:android="http://schemas.android.com/apk/res/android"
+              android:width="108dp" android:height="108dp"
+              android:viewportWidth="108" android:viewportHeight="108">
+              <path android:fillColor="#064E3B" android:pathData="M0,0h108v108h-108z"/>
+              <path android:fillColor="#10B981" android:fillAlpha="0.22"
+                    android:pathData="M54,12A42,42 0 1,0 54,96A42,42 0 1,0 54,12Z"/>
+          </vector>
+          BGEOF
+
+          cat > app/src/main/res/drawable/ic_launcher_fg.xml <<'FGEOF'
+          <vector xmlns:android="http://schemas.android.com/apk/res/android"
+              android:width="108dp" android:height="108dp"
+              android:viewportWidth="108" android:viewportHeight="108">
+              <path
+                  android:fillColor="#34D399"
+                  android:pathData="M31,34c6,0 16,2 23,7c7,-5 17,-7 23,-7v39c-6,0 -16,2 -23,7c-7,-5 -17,-7 -23,-7V34z"/>
+              <path
+                  android:fillColor="#ECFDF5"
+                  android:pathData="M35,38c5,0 13,2 19,6v31c-6,-4 -14,-6 -19,-6V38zM73,38c-5,0 -13,2 -19,6v31c6,-4 14,-6 19,-6V38z"/>
+          </vector>
+          FGEOF
+
+          cat > app/src/main/res/mipmap-anydpi-v26/ic_launcher.xml <<'ICEOF'
+          <?xml version="1.0" encoding="utf-8"?>
+          <adaptive-icon xmlns:android="http://schemas.android.com/apk/res/android">
+              <background android:drawable="@drawable/ic_launcher_bg"/>
+              <foreground android:drawable="@drawable/ic_launcher_fg"/>
+          </adaptive-icon>
+          ICEOF
+          cp app/src/main/res/mipmap-anydpi-v26/ic_launcher.xml app/src/main/res/mipmap-anydpi-v26/ic_launcher_round.xml
+
           cat > app/src/main/AndroidManifest.xml <<'MANEOF'
           <?xml version="1.0" encoding="utf-8"?>
           <manifest xmlns:android="http://schemas.android.com/apk/res/android">
             <uses-permission android:name="android.permission.INTERNET"/>
-            <application android:label="Libri"
+            <application
+              android:label="Libri"
+              android:icon="@mipmap/ic_launcher"
+              android:roundIcon="@mipmap/ic_launcher_round"
+              android:supportsRtl="true"
               android:theme="@android:style/Theme.DeviceDefault.NoActionBar">
               <activity android:name=".MainActivity" android:exported="true"
-                android:configChanges="orientation|screenSize|keyboardHidden">
+                android:configChanges="orientation|screenSize|keyboardHidden|uiMode">
                 <intent-filter>
                   <action android:name="android.intent.action.MAIN"/>
                   <category android:name="android.intent.category.LAUNCHER"/>
@@ -84,116 +123,418 @@ jobs:
             </application>
           </manifest>
           MANEOF
+
           cat > app/src/main/java/app/libri/MainActivity.kt <<'KTEOF'
           package app.libri
+
           import android.app.Activity
+          import android.content.res.Configuration
+          import android.graphics.Color
+          import android.graphics.drawable.GradientDrawable
+          import android.os.Build
           import android.os.Bundle
+          import android.util.TypedValue
+          import android.view.Gravity
           import android.view.View
+          import android.webkit.JavascriptInterface
+          import android.webkit.ValueCallback
+          import android.webkit.WebChromeClient
           import android.webkit.WebView
           import android.webkit.WebViewClient
           import android.widget.Button
           import android.widget.EditText
           import android.widget.FrameLayout
           import android.widget.LinearLayout
+          import android.widget.ProgressBar
+          import android.widget.ScrollView
           import android.widget.TextView
           import java.io.File
           import java.net.HttpURLConnection
           import java.net.URL
+          import java.util.concurrent.atomic.AtomicBoolean
           import org.jsoup.Jsoup
           import org.jsoup.nodes.Document
           import org.jsoup.nodes.Element
+
           class MainActivity : Activity() {
               private lateinit var web: WebView
-              private lateinit var panel: LinearLayout
+              private lateinit var scrollPanel: ScrollView
               private lateinit var status: TextView
+              private lateinit var progress: ProgressBar
               private lateinit var input: EditText
+              private lateinit var btnDownload: Button
+              private lateinit var btnCancel: Button
               private lateinit var list: LinearLayout
-              override fun onCreate(b: Bundle?) {
-                  super.onCreate(b)
-                  panel = LinearLayout(this)
-                  panel.orientation = LinearLayout.VERTICAL
-                  panel.setPadding(28, 28, 28, 28)
-                  input = EditText(this)
-                  input.hint = "https://ablibrary.net/books/9631"
-                  val btn = Button(this)
-                  btn.text = "Скачать и открыть"
-                  status = TextView(this)
-                  status.text = "Готов к работе"
-                  list = LinearLayout(this)
-                  list.orientation = LinearLayout.VERTICAL
-                  web = WebView(this)
-                  web.settings.javaScriptEnabled = true
-                  web.settings.allowFileAccess = true
-                  web.webViewClient = WebViewClient()
-                  web.visibility = View.GONE
-                  panel.addView(input); panel.addView(btn)
-                  panel.addView(status); panel.addView(list)
-                  val root = FrameLayout(this)
-                  root.addView(panel); root.addView(web)
-                  setContentView(root)
-                  btn.setOnClickListener { go() }
-                  refresh()
-              }
-              override fun onBackPressed() {
-                  if (web.visibility == View.VISIBLE) {
-                      web.visibility = View.GONE
-                      panel.visibility = View.VISIBLE
-                      refresh()
-                  } else super.onBackPressed()
-              }
-              private fun refresh() {
-                  list.removeAllViews()
-                  val fs = filesDir.listFiles().orEmpty()
-                      .filter { it.name.startsWith("book") && it.name.endsWith(".html") }
-                      .sortedBy { it.name }
-                  for (f in fs) {
-                      val b = Button(this)
-                      b.text = f.nameWithoutExtension + "  (" + f.length() / 1024 + " КБ)"
-                      b.setOnClickListener { open(f) }
-                      list.addView(b)
+              private val cancelFlag = AtomicBoolean(false)
+              private var isDownloading = false
+
+              private fun dp(v: Int): Int = TypedValue.applyDimension(
+                  TypedValue.COMPLEX_UNIT_DIP, v.toFloat(), resources.displayMetrics
+              ).toInt()
+
+              private fun isDarkMode(): Boolean =
+                  (resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK) ==
+                      Configuration.UI_MODE_NIGHT_YES
+
+              private fun pillBg(color: Int, radiusDp: Int = 24, strokeColor: Int = 0): GradientDrawable =
+                  GradientDrawable().apply {
+                      setColor(color)
+                      cornerRadius = dp(radiusDp).toFloat()
+                      if (strokeColor != 0) setStroke(dp(1), strokeColor)
+                  }
+
+              private fun applyBars(bgColor: Int, lightIcons: Boolean) {
+                  window.decorView.setBackgroundColor(bgColor)
+                  if (Build.VERSION.SDK_INT >= 21) {
+                      window.statusBarColor = bgColor
+                      window.navigationBarColor = bgColor
+                  }
+                  if (Build.VERSION.SDK_INT >= 23) {
+                      var flags = window.decorView.systemUiVisibility
+                      flags = if (lightIcons) {
+                          flags or View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR
+                      } else {
+                          flags and View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR.inv()
+                      }
+                      window.decorView.systemUiVisibility = flags
                   }
               }
+
+              override fun onCreate(b: Bundle?) {
+                  super.onCreate(b)
+                  val dark = isDarkMode()
+                  val bgCol = if (dark) Color.parseColor("#000000") else Color.parseColor("#FBFAF7")
+                  val surCol = if (dark) Color.parseColor("#0F1512") else Color.parseColor("#FFFFFF")
+                  val fgCol = if (dark) Color.parseColor("#ECFDF5") else Color.parseColor("#1D1D1B")
+                  val mutCol = if (dark) Color.parseColor("#8EA398") else Color.parseColor("#6B6A63")
+                  val lineCol = if (dark) Color.parseColor("#1E2D26") else Color.parseColor("#DCD8CC")
+                  val emerald = Color.parseColor("#10B981")
+
+                  applyBars(bgCol, !dark)
+
+                  val panel = LinearLayout(this).apply {
+                      orientation = LinearLayout.VERTICAL
+                      setPadding(dp(18), dp(22), dp(18), dp(24))
+                  }
+
+                  val header = TextView(this).apply {
+                      text = "Libri · ablibrary.net"
+                      textSize = 22f
+                      setTextColor(emerald)
+                      setPadding(dp(4), 0, 0, dp(4))
+                  }
+                  val sub = TextView(this).apply {
+                      text = "Офлайн-читалка книг в стиле Emerald"
+                      textSize = 13f
+                      setTextColor(mutCol)
+                      setPadding(dp(4), 0, 0, dp(16))
+                  }
+
+                  input = EditText(this).apply {
+                      hint = "https://ablibrary.net/books/9631 или 9631"
+                      setHintTextColor(mutCol)
+                      setTextColor(fgCol)
+                      setSingleLine(true)
+                      setPadding(dp(16), dp(12), dp(16), dp(12))
+                      background = pillBg(surCol, 18, lineCol)
+                  }
+
+                  val btnRow = LinearLayout(this).apply {
+                      orientation = LinearLayout.HORIZONTAL
+                      setPadding(0, dp(10), 0, dp(8))
+                  }
+                  btnDownload = Button(this).apply {
+                      text = "Скачать и открыть"
+                      isAllCaps = false
+                      setTextColor(Color.parseColor("#042016"))
+                      textSize = 15f
+                      background = pillBg(emerald, 24)
+                      layoutParams = LinearLayout.LayoutParams(0, dp(46), 1f)
+                  }
+                  btnCancel = Button(this).apply {
+                      text = "Отмена"
+                      isAllCaps = false
+                      setTextColor(fgCol)
+                      background = pillBg(surCol, 24, lineCol)
+                      visibility = View.GONE
+                      layoutParams = LinearLayout.LayoutParams(
+                          LinearLayout.LayoutParams.WRAP_CONTENT, dp(46)
+                      ).apply { marginStart = dp(8) }
+                  }
+                  btnRow.addView(btnDownload)
+                  btnRow.addView(btnCancel)
+
+                  progress = ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal).apply {
+                      max = 100
+                      visibility = View.GONE
+                      setPadding(0, dp(4), 0, dp(4))
+                  }
+
+                  status = TextView(this).apply {
+                      text = "Вставьте ссылку или ID книги"
+                      textSize = 13f
+                      setTextColor(mutCol)
+                      setPadding(dp(4), dp(4), dp(4), dp(14))
+                  }
+
+                  val listTitle = TextView(this).apply {
+                      text = "Скачанные книги"
+                      textSize = 15f
+                      setTextColor(fgCol)
+                      setPadding(dp(4), dp(4), dp(4), dp(8))
+                  }
+
+                  list = LinearLayout(this).apply {
+                      orientation = LinearLayout.VERTICAL
+                  }
+
+                  panel.addView(header)
+                  panel.addView(sub)
+                  panel.addView(input)
+                  panel.addView(btnRow)
+                  panel.addView(progress)
+                  panel.addView(status)
+                  panel.addView(listTitle)
+                  panel.addView(list)
+
+                  scrollPanel = ScrollView(this).apply {
+                      setBackgroundColor(bgCol)
+                      addView(panel)
+                  }
+
+                  web = WebView(this).apply {
+                      setBackgroundColor(bgCol)
+                      visibility = View.GONE
+                      settings.javaScriptEnabled = true
+                      settings.domStorageEnabled = true
+                      settings.allowFileAccess = true
+                      settings.allowContentAccess = true
+                      settings.userAgentString = settings.userAgentString +
+                          (if (dark) " AppThemeDark" else " AppThemeLight")
+                      webChromeClient = WebChromeClient()
+                      webViewClient = WebViewClient()
+                      addJavascriptInterface(object {
+                          @JavascriptInterface
+                          fun goLibrary() {
+                              runOnUiThread { closeReader() }
+                          }
+
+                          @JavascriptInterface
+                          fun setThemeColor(hex: String, isLight: Boolean) {
+                              runOnUiThread {
+                                  runCatching { applyBars(Color.parseColor(hex), isLight) }
+                              }
+                          }
+                      }, "LibriNative")
+                  }
+
+                  val root = FrameLayout(this)
+                  root.addView(scrollPanel)
+                  root.addView(web)
+                  setContentView(root)
+
+                  btnDownload.setOnClickListener { if (!isDownloading) go() }
+                  btnCancel.setOnClickListener {
+                      cancelFlag.set(true)
+                      status.text = "Отменяю…"
+                  }
+                  refresh()
+              }
+
+              private fun closeReader() {
+                  web.visibility = View.GONE
+                  web.loadUrl("about:blank")
+                  scrollPanel.visibility = View.VISIBLE
+                  val dark = isDarkMode()
+                  applyBars(if (dark) Color.parseColor("#000000") else Color.parseColor("#FBFAF7"), !dark)
+                  refresh()
+              }
+
+              override fun onBackPressed() {
+                  if (web.visibility == View.VISIBLE) {
+                      web.evaluateJavascript("window.appGoBack ? window.appGoBack() : false", ValueCallback<String> { v ->
+                          if (v != "true") closeReader()
+                      })
+                  } else {
+                      super.onBackPressed()
+                  }
+              }
+
+              private fun readBookTitle(f: File): String {
+                  return runCatching {
+                      f.bufferedReader().use { br ->
+                          val chunk = CharArray(2048)
+                          val n = br.read(chunk)
+                          if (n > 0) {
+                              val s = String(chunk, 0, n)
+                              Regex("<title>(.*?)</title>").find(s)?.groupValues?.get(1)?.trim()
+                          } else null
+                      }
+                  }.getOrNull()?.takeIf { it.isNotBlank() } ?: f.nameWithoutExtension
+              }
+
+              private fun refresh() {
+                  list.removeAllViews()
+                  val dark = isDarkMode()
+                  val surCol = if (dark) Color.parseColor("#0F1512") else Color.parseColor("#FFFFFF")
+                  val fgCol = if (dark) Color.parseColor("#ECFDF5") else Color.parseColor("#1D1D1B")
+                  val mutCol = if (dark) Color.parseColor("#8EA398") else Color.parseColor("#6B6A63")
+                  val lineCol = if (dark) Color.parseColor("#1E2D26") else Color.parseColor("#DCD8CC")
+
+                  val fs = filesDir.listFiles().orEmpty()
+                      .filter { it.name.startsWith("book") && it.name.endsWith(".html") }
+                      .sortedByDescending { it.lastModified() }
+
+                  if (fs.isEmpty()) {
+                      val empty = TextView(this).apply {
+                          text = "Пока нет скачанных книг."
+                          textSize = 13f
+                          setTextColor(mutCol)
+                          setPadding(dp(4), dp(4), dp(4), dp(4))
+                      }
+                      list.addView(empty)
+                      return
+                  }
+
+                  for (f in fs) {
+                      val row = LinearLayout(this).apply {
+                          orientation = LinearLayout.HORIZONTAL
+                          gravity = Gravity.CENTER_VERTICAL
+                          setPadding(dp(14), dp(10), dp(10), dp(10))
+                          background = pillBg(surCol, 16, lineCol)
+                          layoutParams = LinearLayout.LayoutParams(
+                              LinearLayout.LayoutParams.MATCH_PARENT,
+                              LinearLayout.LayoutParams.WRAP_CONTENT
+                          ).apply { bottomMargin = dp(8) }
+                      }
+
+                      val infoCol = LinearLayout(this).apply {
+                          orientation = LinearLayout.VERTICAL
+                          layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
+                          setOnClickListener { open(f) }
+                      }
+                      val titleTv = TextView(this).apply {
+                          text = readBookTitle(f)
+                          textSize = 15f
+                          setTextColor(fgCol)
+                      }
+                      val sizeTv = TextView(this).apply {
+                          text = "${f.nameWithoutExtension} · ${f.length() / 1024} КБ"
+                          textSize = 12f
+                          setTextColor(mutCol)
+                      }
+                      infoCol.addView(titleTv)
+                      infoCol.addView(sizeTv)
+
+                      val delBtn = Button(this).apply {
+                          text = "✕"
+                          isAllCaps = false
+                          setTextColor(Color.parseColor("#EF4444"))
+                          setBackgroundColor(Color.TRANSPARENT)
+                          layoutParams = LinearLayout.LayoutParams(dp(40), dp(40))
+                          setOnClickListener {
+                              f.delete()
+                              refresh()
+                          }
+                      }
+
+                      row.addView(infoCol)
+                      row.addView(delBtn)
+                      list.addView(row)
+                  }
+              }
+
               private fun open(f: File) {
-                  panel.visibility = View.GONE
+                  scrollPanel.visibility = View.GONE
                   web.visibility = View.VISIBLE
                   web.loadUrl("file://" + f.absolutePath)
               }
+
               private fun bookId(s: String): Int? {
-                  val m = Regex("/books/(\\d+)").find(s)
-                      ?: Regex("\\b(\\d{3,6})\\b").find(s)
+                  val m = Regex("/books/(\\d+)").find(s) ?: Regex("\\b(\\d{2,7})\\b").find(s)
                   return m?.groupValues?.get(1)?.toIntOrNull()
               }
+
               private fun go() {
                   val id = bookId(input.text.toString())
-                  if (id == null) { status.text = "Не понял ссылку или номер"; return }
-                  status.text = "Скачиваю книгу $id…"
+                  if (id == null) {
+                      status.text = "Не понял ссылку или номер книги"
+                      return
+                  }
+                  cancelFlag.set(false)
+                  isDownloading = true
+                  btnDownload.isEnabled = false
+                  btnCancel.visibility = View.VISIBLE
+                  progress.progress = 0
+                  progress.visibility = View.VISIBLE
+                  status.text = "Получаю оглавление книги $id…"
                   Thread {
                       try {
                           val html = buildBook(id)
+                          if (cancelFlag.get()) {
+                              runOnUiThread {
+                                  status.text = "Скачивание отменено"
+                                  finishDownloadUi()
+                              }
+                              return@Thread
+                          }
                           val f = File(filesDir, "book$id.html")
                           f.writeText(html)
-                          runOnUiThread { open(f); refresh() }
+                          runOnUiThread {
+                              status.text = "Готово: книга $id"
+                              finishDownloadUi()
+                              open(f)
+                              refresh()
+                          }
                       } catch (e: Exception) {
-                          runOnUiThread { status.text = "Ошибка: " + e.message }
+                          runOnUiThread {
+                              status.text = "Ошибка: " + (e.message ?: "сбой сети")
+                              finishDownloadUi()
+                          }
                       }
                   }.start()
               }
-              private fun fetch(url: String): String {
-                  val c = URL(url).openConnection() as HttpURLConnection
-                  c.connectTimeout = 20000
-                  c.readTimeout = 20000
-                  c.setRequestProperty("User-Agent",
-                      "Mozilla/5.0 (Linux; Android 13) AppleWebKit/537.36 Chrome/120 Mobile")
-                  val t = c.inputStream.bufferedReader().readText()
-                  c.disconnect()
-                  return t
+
+              private fun finishDownloadUi() {
+                  isDownloading = false
+                  btnDownload.isEnabled = true
+                  btnCancel.visibility = View.GONE
+                  progress.visibility = View.GONE
               }
+
+              private fun fetch(url: String): String {
+                  var lastErr: Exception? = null
+                  repeat(3) { attempt ->
+                      if (cancelFlag.get()) throw InterruptedException("Cancelled")
+                      try {
+                          val c = (URL(url).openConnection() as HttpURLConnection).apply {
+                              connectTimeout = 20000
+                              readTimeout = 20000
+                              setRequestProperty(
+                                  "User-Agent",
+                                  "Mozilla/5.0 (Linux; Android 13) AppleWebKit/537.36 Chrome/120 Mobile"
+                              )
+                          }
+                          return try {
+                              c.inputStream.bufferedReader().use { it.readText() }
+                          } finally {
+                              c.disconnect()
+                          }
+                      } catch (e: Exception) {
+                          lastErr = e
+                          if (attempt < 2) Thread.sleep(400L * (attempt + 1))
+                      }
+                  }
+                  throw lastErr ?: RuntimeException("Fetch failed")
+              }
+
               private fun qual(el: Element): Boolean {
                   val cl = el.classNames()
                   return cl.contains("select-text") ||
                       cl.contains("text-center") ||
                       el.tagName() in listOf("h1", "h2", "h3", "h4")
               }
+
               private fun extract(doc: Document): List<Triple<String, String, String>> {
                   val art = doc.getElementById("book-page-content") ?: return emptyList()
                   val body = art.selectFirst("[itemprop=articleBody]") ?: return emptyList()
@@ -204,42 +545,50 @@ jobs:
                           if (d.parents().any { it.classNames().contains("mb-2") }) continue
                           if (d.parents().any { it.tagName() == "nav" }) continue
                           if (!(qual(d) || d.allElements.any { qual(it) })) continue
-                          val cls = (d.classNames() +
-                              d.allElements.flatMap { it.classNames() }).joinToString(" ")
+                          val cls = (d.classNames() + d.allElements.flatMap { it.classNames() }).joinToString(" ")
                           val g = if (d.selectFirst("h1,h2,h3,h4") != null) "h"
-                              else if (cls.contains("text-center")) "v" else "t"
+                          else if (cls.contains("text-center")) "v" else "t"
                           out.add(Triple(kind, g, d.wholeText()))
                       }
                   }
                   for (ch in root.children()) {
                       if (ch.tagName() == "nav") continue
-                      if (ch.tagName() == "section")
+                      if (ch.tagName() == "section") {
                           blocks(ch, ch.attr("data-abl-content").ifEmpty { "extra" })
-                      else blocks(ch, "matn")
+                      } else {
+                          blocks(ch, "matn")
+                      }
                   }
                   return out
               }
+
               private fun esc(s: String) = s.replace("&", "&amp;")
                   .replace("<", "&lt;").replace(">", "&gt;")
+
               private fun bodyHtml(bl: List<Triple<String, String, String>>, p: Int): String {
-                  val mt = StringBuilder(); val ft = StringBuilder()
+                  val mt = StringBuilder()
+                  val ft = StringBuilder()
                   for ((k, g, t) in bl) {
                       if (k != "matn") {
                           for (ln in t.split("\n")) {
-                              val s = ln.trim(); if (s.isEmpty()) continue
+                              val s = ln.trim()
+                              if (s.isEmpty()) continue
                               ft.append("<p class=\"ep\">").append(esc(s)).append("</p>")
                           }
                           continue
                       }
                       for (ln in t.split("\n")) {
-                          val s = ln.trim(); if (s.isEmpty()) continue
+                          val s = ln.trim()
+                          if (s.isEmpty()) continue
                           when (g) {
                               "h" -> mt.append("<h3 class=\"rub\">").append(esc(s)).append("</h3>")
                               "v" -> if (s.contains("*")) {
                                   val hh = s.split("*", limit = 2)
                                   mt.append("<div class=\"bayt\"><span>").append(esc(hh[0].trim()))
-                                    .append("</span><span>").append(esc(hh[1].trim())).append("</span></div>")
-                              } else mt.append("<div class=\"bayt one\"><span>").append(esc(s)).append("</span></div>")
+                                      .append("</span><span>").append(esc(hh[1].trim())).append("</span></div>")
+                              } else {
+                                  mt.append("<div class=\"bayt one\"><span>").append(esc(s)).append("</span></div>")
+                              }
                               else -> {
                                   var x = esc(s)
                                   x = Regex("\\(\\s*(\\d+)\\s*\\)").replace(x) {
@@ -250,124 +599,259 @@ jobs:
                           }
                       }
                   }
-                  if (ft.isNotEmpty())
+                  if (ft.isNotEmpty()) {
                       mt.append("<details class=\"grp\" open><summary><i class=\"num\">حواشي</i></summary>")
-                        .append(ft).append("</details>")
+                          .append(ft).append("</details>")
+                  }
                   return mt.toString()
               }
+
               private fun buildBook(id: Int): String {
                   val first = fetch("https://ablibrary.net/book_content/b/$id/1?lang=en")
                   val d0 = Jsoup.parse(first)
                   val title = d0.selectFirst("meta[itemprop=headline]")?.attr("content")
-                      ?.replace(Regex("\\s*—\\s*Page.*$"), "") ?: "كتاب"
+                      ?.replace(Regex("\\s*—\\s*Page.*$"), "") ?: "كتاب $id"
                   val author = d0.selectFirst("meta[itemprop=author]")?.attr("content") ?: ""
                   val total = Regex("(\\d+)\\s*total pages").find(d0.text())
-                      ?.groupValues?.get(1)?.toInt() ?: 0
+                      ?.groupValues?.get(1)?.toInt() ?: 1
                   val leaves = StringBuilder()
                   for (p in 1..total) {
-                      val doc = Jsoup.parse(
-                          fetch("https://ablibrary.net/book_content/b/$id/$p?lang=en"))
+                      if (cancelFlag.get()) return ""
+                      val pct = ((p * 100) / total.coerceAtLeast(1)).coerceIn(0, 100)
+                      runOnUiThread {
+                          progress.progress = pct
+                          status.text = "Скачиваю книгу $id: $p / $total ($pct%)"
+                      }
+                      val doc = Jsoup.parse(fetch("https://ablibrary.net/book_content/b/$id/$p?lang=en"))
                       val bl = extract(doc)
-                      if (bl.isEmpty()) continue
-                      leaves.append("<section class=\"leaf\" id=\"p$p\">")
-                        .append("<span class=\"folio\">ص $p</span>")
-                        .append(bodyHtml(bl, p)).append("</section>")
-                      Thread.sleep(200)
+                      if (bl.isNotEmpty()) {
+                          leaves.append("<section class=\"leaf\" id=\"p$p\">")
+                              .append("<span class=\"folio\">ص $p</span>")
+                              .append(bodyHtml(bl, p)).append("</section>")
+                      }
+                      Thread.sleep(150)
                   }
                   val tpl = assets.open("reader.html").bufferedReader().readText()
-                  return tpl.replace("__TITLE__", esc(title))
+                  return tpl.replace("__BOOK_ID__", id.toString())
+                      .replace("__TITLE__", esc(title))
                       .replace("__AUTHOR__", esc(author))
                       .replace("__COUNT__", total.toString())
                       .replace("__BODY__", leaves.toString())
               }
           }
           KTEOF
+
           cat > app/src/main/assets/reader.html <<'RDEOF'
           <!DOCTYPE html><html lang="ar" dir="rtl"><head><meta charset="utf-8">
-          <meta name="viewport" content="width=device-width,initial-scale=1">
+          <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
           <title>__TITLE__</title><style>
-          :root{--pap:#f2e9d6;--sur:#fffbf1;--ink:#241f18;--mut:#6f6555;--grn:#0f5c4a;--lap:#1f4b8f;--gld:#b07d16;--vrm:#a8321e;--lin:#ddd0b4;--hl:#ffe6a3;--sc:#0f5c4a;--fs:20px;--lh:2.05;--wd:820px;--vs:19px}
-          html[data-t=d]{--pap:#0d1015;--sur:#151a21;--ink:#e9e3d5;--mut:#9c9484;--grn:#43c39c;--lap:#77aaff;--gld:#e3b64f;--vrm:#ff8163;--lin:#2a313b;--hl:#4a3c10;--sc:#43c39c}
-          *{box-sizing:border-box}html{scroll-behavior:smooth}
-          body{margin:0;color:var(--ink);font-size:var(--fs);line-height:var(--lh);background:radial-gradient(1100px 620px at 88% -8%,color-mix(in srgb,var(--gld) 16%,transparent),transparent 62%),radial-gradient(900px 560px at 6% 4%,color-mix(in srgb,var(--lap) 14%,transparent),transparent 60%),radial-gradient(1200px 700px at 50% 108%,color-mix(in srgb,var(--grn) 16%,transparent),transparent 64%),var(--pap);background-attachment:fixed;font-family:Amiri,"Noto Naskh Arabic","Scheherazade New",serif}
-          .tb{position:sticky;top:0;z-index:30;backdrop-filter:blur(12px);background:color-mix(in srgb,var(--sur) 88%,transparent);border-bottom:1px solid var(--lin)}
-          .tb:after{content:"";display:block;height:2px;background:linear-gradient(90deg,var(--grn),var(--lap),var(--gld),var(--vrm))}
-          .r{display:flex;gap:6px;align-items:center;padding:6px 10px;flex-wrap:wrap}.r+.r{border-top:1px dashed var(--lin)}
-          .bd{flex:1;min-width:110px;font-weight:700;color:var(--grn);font-size:14px}
-          input,button{font-family:inherit;font-size:14px;color:var(--ink);border-radius:9px;padding:6px 9px;border:1px solid var(--lin);background:color-mix(in srgb,var(--pap) 70%,var(--sur))}
-          button{cursor:pointer}#q{flex:1;min-width:120px}
-          .sl{display:flex;flex-direction:column;flex:1;min-width:72px}
-          .sl label{font-size:10px;color:var(--mut);font-family:system-ui,sans-serif;display:flex;justify-content:space-between}.sl label b{color:var(--gld)}
-          input[type=range]{-webkit-appearance:none;appearance:none;height:20px;padding:0;border:0;background:transparent}
-          input[type=range]::-webkit-slider-runnable-track{height:5px;border-radius:9px;background:linear-gradient(90deg,var(--grn),var(--gld))}
-          input[type=range]::-webkit-slider-thumb{-webkit-appearance:none;width:16px;height:16px;margin-top:-6px;border-radius:50%;background:var(--sur);border:2px solid var(--vrm)}
-          .wrap{max-width:var(--wd);margin:0 auto;padding:14px 12px 90px}
-          .hero{border:1px solid var(--lin);border-radius:18px;padding:16px 18px;margin:6px 0 16px;background:linear-gradient(150deg,color-mix(in srgb,var(--grn) 12%,var(--sur)),color-mix(in srgb,var(--lap) 10%,var(--sur)) 55%,color-mix(in srgb,var(--gld) 14%,var(--sur)))}
-          .hero h1{margin:.1em 0;font-size:1.4em;color:var(--grn);line-height:1.5}.hero .au{color:var(--vrm);font-weight:700}.hero .me{color:var(--mut);font-size:.78em;font-family:system-ui,sans-serif;margin-top:6px}
-          .leaf{border:1px solid var(--lin);border-radius:16px;background:var(--sur);margin:0 0 14px;padding:12px 14px 14px;position:relative;box-shadow:0 4px 16px rgba(0,0,0,.07)}
-          .leaf:before{content:"";position:absolute;inset:5px;border-radius:12px;pointer-events:none;border:1px solid color-mix(in srgb,var(--gld) 26%,transparent)}
-          .folio{display:inline-block;font-size:11px;font-family:system-ui,sans-serif;color:#fff;background:var(--grn);border-radius:20px;padding:2px 10px;margin-bottom:6px}
-          .mt{margin:.35em 0;text-align:justify}
-          .rub{color:var(--vrm);font-weight:700;font-size:1.1em;margin:.7em 0 .3em;padding-inline-start:10px;border-inline-start:3px solid var(--gld)}
-          .bayt{display:flex;gap:18px;justify-content:center;align-items:baseline;font-size:var(--vs);margin:.15em 0;line-height:1.9}
-          .bayt span{flex:0 1 auto;text-align:center;position:relative;padding:0 4px}
-          .bayt span:first-child:after{content:"";position:absolute;inset-inline-end:-11px;top:50%;width:6px;height:6px;margin-top:-3px;border-radius:50%;background:var(--gld);opacity:.65}
-          .bayt.one span:first-child:after{display:none}
-          @media(max-width:560px){.bayt{flex-direction:column;gap:0;align-items:center}.bayt span:first-child:after{display:none}}
-          a.mk{font-family:system-ui,sans-serif;font-size:.6em;vertical-align:super;font-weight:700;color:#fff;background:var(--lap);border-radius:20px;padding:1px 6px;text-decoration:none;margin:0 1px;display:inline-block}
-          .grp{border:1px solid color-mix(in srgb,var(--lap) 34%,var(--lin));border-radius:12px;margin:10px 0 2px;background:color-mix(in srgb,var(--lap) 8%,var(--sur))}
-          .grp>summary{cursor:pointer;padding:7px 10px;display:flex;gap:8px;align-items:center;list-style:none}
+          :root{
+            --fs:20px;--lh:2.0;--wd:740px;--align:justify;
+            --bg:#fbfaf7;--fg:#1d1d1b;--mut:#6b6a63;--ac:#10b981;--ac-soft:rgba(16,185,129,.12);
+            --line:#dcd8cc;--sur:#f2efe7;--card:#ffffff;--hl:#fde68a;
+          }
+          html[data-theme="dark"]{
+            --bg:#111827;--fg:#e6e8ea;--mut:#9aa2a9;--ac:#34d399;--ac-soft:rgba(52,211,153,.14);
+            --line:#24303a;--sur:#1f2937;--card:#18212b;--hl:#4a3c10;
+          }
+          html[data-theme="amoled"]{
+            --bg:#000000;--fg:#eceef0;--mut:#8e969d;--ac:#34d399;--ac-soft:rgba(52,211,153,.15);
+            --line:#1c2328;--sur:#0a0a0a;--card:#070a08;--hl:#3f330d;
+          }
+          html[data-theme="glass"]{
+            --bg:#000000;--fg:#f5f5f7;--mut:#8e8e93;--ac:#34d399;--ac-soft:rgba(52,211,153,.16);
+            --line:rgba(255,255,255,.13);--sur:rgba(255,255,255,.08);--card:rgba(18,24,21,.76);--hl:#3f330d;
+          }
+          *{box-sizing:border-box}
+          body{margin:0;background:var(--bg);color:var(--fg);font-size:var(--fs);line-height:var(--lh);
+            font-family:"Amiri","Noto Naskh Arabic","Scheherazade New",system-ui,serif;padding-bottom:64px}
+          .appbar{position:sticky;top:0;z-index:30;display:flex;align-items:center;gap:8px;padding:10px 12px;
+            background:var(--sur);border-bottom:1px solid var(--line);transition:transform .24s ease}
+          html[data-theme="glass"] .appbar{background:rgba(14,18,16,.78);backdrop-filter:blur(26px);-webkit-backdrop-filter:blur(26px)}
+          .appbar.hide{transform:translateY(-110%)}
+          .appbar .ttl{flex:1;font-size:15px;font-weight:700;color:var(--ac);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+          .ibtn{width:38px;height:38px;border-radius:50%;border:1px solid var(--line);background:var(--card);color:var(--fg);
+            display:inline-flex;align-items:center;justify-content:center;font-size:16px;cursor:pointer}
+          .ibtn.on{background:var(--ac-soft);border-color:var(--ac);color:var(--ac)}
+          .searchbar{display:none;gap:6px;padding:8px 12px;background:var(--sur);border-bottom:1px solid var(--line);align-items:center}
+          .searchbar.open{display:flex}
+          .searchbar input{flex:1;min-width:100px;padding:8px 12px;border-radius:99px;border:1px solid var(--line);
+            background:var(--card);color:var(--fg);font-size:14px;font-family:inherit}
+          .searchbar button{padding:7px 11px;border-radius:99px;border:1px solid var(--line);background:var(--card);color:var(--fg);font-size:13px}
+          .wrap{max-width:var(--wd);margin:0 auto;padding:14px 12px}
+          .hero{border:1px solid var(--line);border-radius:20px;padding:16px 18px;margin-bottom:16px;background:var(--card)}
+          .hero h1{margin:0 0 6px;font-size:1.35em;color:var(--ac);line-height:1.45}
+          .hero .au{color:var(--fg);font-weight:700;font-size:.92em}
+          .hero .me{color:var(--mut);font-size:.75em;margin-top:6px;font-family:system-ui,sans-serif}
+          .leaf{border-bottom:1px solid var(--line);padding:12px 4px 18px;margin-bottom:10px}
+          .folio{display:inline-block;font-size:11px;font-family:system-ui,sans-serif;color:#042016;background:var(--ac);
+            border-radius:99px;padding:2px 10px;margin-bottom:8px;font-weight:700}
+          .mt{margin:.35em 0;text-align:var(--align)}
+          .rub{color:var(--ac);font-weight:700;font-size:1.12em;margin:.7em 0 .35em;padding-inline-start:10px;border-inline-start:3px solid var(--ac)}
+          .bayt{display:flex;gap:18px;justify-content:center;align-items:baseline;margin:.25em 0}
+          @media(max-width:560px){.bayt{flex-direction:column;gap:0;align-items:center}}
+          a.mk{font-family:system-ui,sans-serif;font-size:.65em;vertical-align:super;font-weight:700;color:var(--ac);text-decoration:none;margin:0 2px}
+          .grp{border:1px solid var(--line);border-radius:14px;margin:12px 0 4px;background:var(--card)}
+          .grp>summary{cursor:pointer;padding:8px 12px;list-style:none;font-family:system-ui,sans-serif;font-size:13px;color:var(--ac);font-weight:700}
           .grp>summary::-webkit-details-marker{display:none}
-          .num{font-style:normal;font-weight:700;font-size:12px;color:#fff;background:var(--lap);border-radius:7px;padding:1px 8px;font-family:system-ui,sans-serif}
-          .ep{margin:.25em 0;padding:0 10px;font-size:.85em;text-align:justify}
-          .hit{outline:2px solid var(--gld);outline-offset:2px;background:var(--hl)}
-          #st{position:fixed;bottom:0;left:0;right:0;z-index:31;display:flex;gap:8px;align-items:center;padding:6px 10px;font-size:12px;color:var(--mut);font-family:system-ui,sans-serif;border-top:1px solid var(--lin);background:color-mix(in srgb,var(--sur) 92%,transparent)}
-          #st b{color:var(--grn)}#st .sp{margin-inline-start:auto;display:flex;gap:5px}#st button{padding:3px 8px;font-size:12px}
+          .ep{margin:.3em 0;padding:0 12px;font-size:.86em;text-align:var(--align);color:var(--mut)}
+          .hit{outline:2px solid var(--ac);outline-offset:2px;background:var(--hl);color:#111}
+          .sheet-bg{position:fixed;inset:0;z-index:50;background:rgba(0,0,0,.5);display:none;align-items:flex-end;justify-content:center}
+          .sheet-bg.open{display:flex}
+          .sheet{width:min(460px,100%);background:var(--card);border-top-left-radius:26px;border-top-right-radius:26px;
+            border:1px solid var(--line);padding:16px 18px 26px;max-height:85vh;overflow-y:auto;font-family:system-ui,sans-serif}
+          html[data-theme="glass"] .sheet{background:rgba(20,26,23,.84);backdrop-filter:blur(30px);-webkit-backdrop-filter:blur(30px)}
+          .sh-hd{display:flex;align-items:center;justify-content:space-between;margin-bottom:14px}
+          .sh-hd h3{margin:0;font-size:17px;color:var(--fg)}
+          .seg{display:flex;gap:4px;background:var(--sur);border:1px solid var(--line);border-radius:99px;padding:4px;margin-bottom:14px}
+          .seg button{flex:1;border:0;background:transparent;color:var(--mut);padding:8px 6px;border-radius:99px;font-size:13px;font-weight:600;cursor:pointer}
+          .seg button.active{background:var(--ac);color:#042016}
+          .row-ctrl{display:flex;align-items:center;justify-content:space-between;margin-bottom:12px;gap:10px}
+          .row-ctrl label{font-size:13px;color:var(--mut)}
+          .pill-btn{border:1px solid var(--line);background:var(--sur);color:var(--fg);border-radius:99px;padding:7px 16px;font-size:14px;font-weight:600;cursor:pointer}
+          input[type=range]{flex:1;accent-color:var(--ac)}
+          .bot{position:fixed;bottom:10px;left:50%;transform:translateX(-50%);z-index:25;display:flex;align-items:center;gap:8px;
+            padding:6px 14px;border-radius:99px;background:var(--card);border:1px solid var(--line);font-size:12px;font-family:system-ui,sans-serif;color:var(--mut)}
+          html[data-theme="glass"] .bot{background:rgba(16,22,19,.76);backdrop-filter:blur(24px);-webkit-backdrop-filter:blur(24px)}
+          .bot b{color:var(--ac)}
           </style></head><body>
-          <div class="tb"><div class="r"><span class="bd">__TITLE__</span>
-          <input id="q" type="search" placeholder="بحث…"><button id="th">☾</button></div>
-          <div class="r"><button id="op">فتح</button><button id="cl">طي</button>
-          <input id="jp" type="number" min="1" inputmode="numeric" style="width:66px" placeholder="ص">
-          <button id="go">انتقال</button><button id="rs">تصفير</button></div>
-          <div class="r">
-          <span class="sl"><label>النص<b id="vfs">20</b></label><input id="sfs" type="range" min="15" max="34" step="1"></span>
-          <span class="sl"><label>الشعر<b id="vvs">19</b></label><input id="svs" type="range" min="14" max="30" step="1"></span>
-          <span class="sl"><label>التباعد<b id="vlh">2</b></label><input id="slh" type="range" min="1.4" max="2.8" step="0.05"></span>
-          <span class="sl"><label>العرض<b id="vwd">820</b></label><input id="swd" type="range" min="520" max="1100" step="20"></span>
-          </div></div>
-          <div class="wrap"><div class="hero"><h1>__TITLE__</h1><div class="au">__AUTHOR__</div>
-          <div class="me">ablibrary.net · __COUNT__ صفحة</div></div>
-          __BODY__
+          <div class="appbar" id="appbar">
+            <button class="ibtn" id="backLib" title="Библиотека">←</button>
+            <div class="ttl">__TITLE__</div>
+            <button class="ibtn" id="btnSearch">🔍</button>
+            <button class="ibtn" id="btnSettings">⚙</button>
           </div>
-          <div id="st"><span><b>__COUNT__</b> صفحة</span>
-          <span class="sp"><span id="nh"></span><button id="pv">‹</button><button id="nx">›</button></span></div>
+          <div class="searchbar" id="searchbar">
+            <input id="q" type="search" placeholder="بحث في الكتاب…">
+            <span id="nh" style="font-size:12px;color:var(--mut)"></span>
+            <button id="pv">‹</button><button id="nx">›</button>
+          </div>
+          <div class="wrap">
+            <div class="hero">
+              <h1>__TITLE__</h1>
+              <div class="au">__AUTHOR__</div>
+              <div class="me">ablibrary.net · __COUNT__ صفحة</div>
+            </div>
+            __BODY__
+          </div>
+          <div class="bot"><span>__COUNT__ صفحة</span><span id="curP"></span></div>
+
+          <div class="sheet-bg" id="sheetBg">
+            <div class="sheet">
+              <div class="sh-hd"><h3>إعدادات القراءة</h3><button class="ibtn" id="closeSh">✕</button></div>
+              <div class="seg" id="themeSeg">
+                <button data-v="auto">تلقائي</button>
+                <button data-v="amoled">AMOLED</button>
+                <button data-v="glass">الزجاج</button>
+              </div>
+              <div class="row-ctrl">
+                <label>حجم النص <b id="vfs">20</b></label>
+                <div style="display:flex;gap:8px"><button class="pill-btn" id="fsMinus">-A</button><button class="pill-btn" id="fsPlus">+A</button></div>
+              </div>
+              <div class="row-ctrl">
+                <label>تباعد الأسطر <b id="vlh">2.0</b></label>
+                <input id="slh" type="range" min="1.4" max="2.8" step="0.05">
+              </div>
+              <div class="seg" id="widthSeg">
+                <button data-v="560">ضيق</button>
+                <button data-v="740">عادي</button>
+                <button data-v="980">واسع</button>
+              </div>
+              <div class="seg" id="alignSeg">
+                <button data-v="justify">ضبط</button>
+                <button data-v="right">إلى اليمين</button>
+              </div>
+              <div class="row-ctrl">
+                <label>إظهار التشكيل</label>
+                <button class="pill-btn" id="tashBtn">مفعل</button>
+              </div>
+              <div class="row-ctrl">
+                <label>انتقال لصفحة</label>
+                <div style="display:flex;gap:6px"><input id="jp" type="number" min="1" placeholder="ص" style="width:74px;padding:6px 10px;border-radius:99px;border:1px solid var(--line);background:var(--sur);color:var(--fg)"><button class="pill-btn" id="goP">انتقال</button></div>
+              </div>
+              <div class="row-ctrl">
+                <button class="pill-btn" id="openNotes" style="flex:1">فتح الحواشي</button>
+                <button class="pill-btn" id="closeNotes" style="flex:1">طي الحواشي</button>
+              </div>
+            </div>
+          </div>
+
           <script>
-          var R=document.documentElement,K='libri',D={t:'a',fs:20,lh:2.05,wd:820,vs:19},S={};
-          try{S=JSON.parse(localStorage.getItem(K))||{}}catch(e){S={}}
-          for(var k in D)if(!(k in S))S[k]=D[k];
+          var BID='__BOOK_ID__', K='libri_prefs_v2', PK='libri_pos_'+BID;
+          var D={theme:'auto',fs:20,lh:2.0,wd:740,align:'justify',tash:true};
+          var S=Object.assign({},D);
+          try{Object.assign(S,JSON.parse(localStorage.getItem(K)||'{}'))}catch(e){}
           function g(i){return document.getElementById(i)}
           function sv(){try{localStorage.setItem(K,JSON.stringify(S))}catch(e){}}
-          function ap(){R.style.setProperty('--fs',S.fs+'px');R.style.setProperty('--lh',S.lh);R.style.setProperty('--wd',S.wd+'px');R.style.setProperty('--vs',S.vs+'px');var t=S.t;if(t==='a')t=matchMedia('(prefers-color-scheme:dark)').matches?'d':'l';R.setAttribute('data-t',t);g('th').textContent=t==='d'?'\u2600':'\u263E';g('vfs').textContent=S.fs;g('vvs').textContent=S.vs;g('vlh').textContent=(+S.lh).toFixed(2);g('vwd').textContent=S.wd;g('sfs').value=S.fs;g('slh').value=S.lh;g('swd').value=S.wd;g('svs').value=S.vs}
-          var EL=[].slice.call(document.querySelectorAll('.mt,.rub,.bayt,.ep')),IX=[],H=[],HI=-1,DIA=/[\u064B-\u065F\u0670\u0640]/g;
-          function nz(s){return s.replace(DIA,'').replace(/[\u0623\u0625\u0622]/g,'\u0627').replace(/\u0649/g,'\u064A')}
+          function resolveTheme(){
+            if(S.theme==='auto') return matchMedia('(prefers-color-scheme:dark)').matches?'dark':'light';
+            return S.theme;
+          }
+          function apply(){
+            var rt=resolveTheme();
+            document.documentElement.setAttribute('data-theme',rt);
+            document.documentElement.style.setProperty('--fs',S.fs+'px');
+            document.documentElement.style.setProperty('--lh',S.lh);
+            document.documentElement.style.setProperty('--wd',S.wd+'px');
+            document.documentElement.style.setProperty('--align',S.align);
+            g('vfs').textContent=S.fs; g('vlh').textContent=(+S.lh).toFixed(2); g('slh').value=S.lh;
+            document.querySelectorAll('#themeSeg button').forEach(function(b){b.classList.toggle('active',b.dataset.v===S.theme)});
+            document.querySelectorAll('#widthSeg button').forEach(function(b){b.classList.toggle('active',+b.dataset.v===+S.wd)});
+            document.querySelectorAll('#alignSeg button').forEach(function(b){b.classList.toggle('active',b.dataset.v===S.align)});
+            g('tashBtn').textContent=S.tash?'مفعل':'مخفي';
+            if(window.LibriNative&&window.LibriNative.setThemeColor){
+              var bg=rt==='light'?'#FBFAF7':(rt==='dark'?'#111827':'#000000');
+              window.LibriNative.setThemeColor(bg,rt==='light');
+            }
+          }
+          var ORIG=[];
+          document.querySelectorAll('.mt,.rub,.bayt span,.ep').forEach(function(el){ORIG.push([el,el.innerHTML])});
+          var DIA=/[\u064B-\u065F\u0670]/g;
+          function applyTash(){
+            ORIG.forEach(function(p){p[0].innerHTML=S.tash?p[1]:p[1].replace(DIA,'')});
+          }
+          g('backLib').onclick=function(){if(window.LibriNative)window.LibriNative.goLibrary()};
+          g('btnSettings').onclick=function(){g('sheetBg').classList.add('open')};
+          g('closeSh').onclick=function(){g('sheetBg').classList.remove('open')};
+          g('sheetBg').onclick=function(e){if(e.target===this)this.classList.remove('open')};
+          g('btnSearch').onclick=function(){g('searchbar').classList.toggle('open');this.classList.toggle('on');if(g('searchbar').classList.contains('open'))g('q').focus()};
+          document.querySelectorAll('#themeSeg button').forEach(function(b){b.onclick=function(){S.theme=b.dataset.v;sv();apply()}});
+          document.querySelectorAll('#widthSeg button').forEach(function(b){b.onclick=function(){S.wd=+b.dataset.v;sv();apply()}});
+          document.querySelectorAll('#alignSeg button').forEach(function(b){b.onclick=function(){S.align=b.dataset.v;sv();apply()}});
+          g('fsMinus').onclick=function(){S.fs=Math.max(14,S.fs-1);sv();apply()};
+          g('fsPlus').onclick=function(){S.fs=Math.min(34,S.fs+1);sv();apply()};
+          g('slh').oninput=function(){S.lh=+this.value;sv();apply()};
+          g('tashBtn').onclick=function(){S.tash=!S.tash;sv();apply();applyTash()};
+          g('openNotes').onclick=function(){document.querySelectorAll('details').forEach(function(d){d.open=true})};
+          g('closeNotes').onclick=function(){document.querySelectorAll('.grp').forEach(function(d){d.open=false})};
+          g('goP').onclick=function(){var e=document.getElementById('p'+g('jp').value);if(e){e.scrollIntoView({behavior:'smooth'});g('sheetBg').classList.remove('open')}};
+
+          var EL=[].slice.call(document.querySelectorAll('.mt,.rub,.bayt,.ep')),IX=[],H=[],HI=-1;
+          function nz(s){return s.replace(/[\u064B-\u065F\u0670\u0640]/g,'').replace(/[\u0623\u0625\u0622]/g,'\u0627').replace(/\u0649/g,'\u064A')}
           EL.forEach(function(e){IX.push({e:e,t:nz(e.textContent)})});
           function clr(){IX.forEach(function(o){o.e.classList.remove('hit')});H=[];HI=-1;g('nh').textContent=''}
-          function go(i){if(!H.length)return;HI=(i+H.length)%H.length;var e=H[HI].e,d=e.closest('details');if(d)d.open=true;e.scrollIntoView({block:'center'});g('nh').textContent=(HI+1)+'/'+H.length}
-          function find(){clr();var q=nz(g('q').value.trim());if(q.length<2)return;IX.forEach(function(o){if(o.t.indexOf(q)>=0){o.e.classList.add('hit');H.push(o)}});g('nh').textContent=H.length+' نتيجة';if(H.length)go(0)}
-          g('th').onclick=function(){S.t=R.getAttribute('data-t')==='d'?'l':'d';sv();ap()};
-          g('sfs').oninput=function(){S.fs=+this.value;sv();ap()};
-          g('slh').oninput=function(){S.lh=+this.value;sv();ap()};
-          g('swd').oninput=function(){S.wd=+this.value;sv();ap()};
-          g('svs').oninput=function(){S.vs=+this.value;sv();ap()};
-          g('op').onclick=function(){document.querySelectorAll('details').forEach(function(d){d.open=true})};
-          g('cl').onclick=function(){document.querySelectorAll('.grp').forEach(function(d){d.open=false})};
-          g('rs').onclick=function(){S={};for(var k in D)S[k]=D[k];g('q').value='';clr();sv();ap()};
-          var tm=null;g('q').oninput=function(){clearTimeout(tm);tm=setTimeout(find,260)};
-          g('q').onkeydown=function(e){if(e.key==='Enter'){e.preventDefault();H.length?go(HI+1):find()}};
-          g('nx').onclick=function(){go(HI+1)};g('pv').onclick=function(){go(HI-1)};
-          g('go').onclick=function(){var e=document.getElementById('p'+g('jp').value);if(e)e.scrollIntoView();else alert('لا صفحة')};
-          g('jp').onkeydown=function(e){if(e.key==='Enter')g('go').click()};
-          ap();
+          function goH(i){if(!H.length)return;HI=(i+H.length)%H.length;var e=H[HI].e,d=e.closest('details');if(d)d.open=true;e.scrollIntoView({block:'center'});g('nh').textContent=(HI+1)+'/'+H.length}
+          function find(){clr();var q=nz(g('q').value.trim());if(q.length<2)return;IX.forEach(function(o){if(o.t.indexOf(q)>=0){o.e.classList.add('hit');H.push(o)}});g('nh').textContent=H.length?('1/'+H.length):'0';if(H.length)goH(0)}
+          var tm=null;g('q').oninput=function(){clearTimeout(tm);tm=setTimeout(find,240)};
+          g('nx').onclick=function(){goH(HI+1)};g('pv').onclick=function(){goH(HI-1)};
+
+          var lastY=0, bar=g('appbar');
+          addEventListener('scroll',function(){
+            var y=scrollY;
+            if(y>90 && y>lastY+18) bar.classList.add('hide');
+            else if(y<lastY-14 || y<=60) bar.classList.remove('hide');
+            lastY=y;
+            try{localStorage.setItem(PK,String(y))}catch(e){}
+          },{passive:true});
+
+          window.appGoBack=function(){
+            if(g('sheetBg').classList.contains('open')){g('sheetBg').classList.remove('open');return true}
+            if(g('searchbar').classList.contains('open')){g('searchbar').classList.remove('open');g('btnSearch').classList.remove('on');return true}
+            return false;
+          };
+
+          apply(); applyTash();
+          try{var sy=+localStorage.getItem(PK);if(sy>0)setTimeout(function(){scrollTo(0,sy)},60)}catch(e){}
           </script></body></html>
           RDEOF
       - name: setup keystore
@@ -384,11 +868,20 @@ jobs:
           keyPassword=$KEY_PASSWORD
           EOF
       - name: build
+        env:
+          VERSION_CODE: ${{ github.run_number }}
         run: |
           curl -sL -o /tmp/gradle.zip https://services.gradle.org/distributions/gradle-8.6-bin.zip
           unzip -q /tmp/gradle.zip -d /opt
           /opt/gradle-8.6/bin/gradle :app:assembleRelease --no-daemon -q
+          cp app/build/outputs/apk/release/app-release.apk Libri-release.apk
       - uses: actions/upload-artifact@v4
         with:
           name: apk
-          path: app/build/outputs/apk/release/app-release.apk
+          path: Libri-release.apk
+      - name: Publish GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: v1.1-b${{ github.run_number }}
+          name: Libri v1.1-b${{ github.run_number }}
+          files: Libri-release.apk
