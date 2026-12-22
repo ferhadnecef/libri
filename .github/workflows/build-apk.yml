@@ -63,13 +63,23 @@ jobs:
             }
             buildTypes {
               release {
-                minifyEnabled false
+                minifyEnabled true
+                shrinkResources true
+                proguardFiles getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro"
                 signingConfig signingConfigs.release
               }
             }
           }
           dependencies { implementation "org.jsoup:jsoup:1.17.2" }
           APPEOF
+
+          cat > app/proguard-rules.pro <<'PGEOF'
+          -keepclassmembers class * {
+              @android.webkit.JavascriptInterface <methods>;
+          }
+          -keepattributes *Annotation*
+          -dontwarn org.jsoup.**
+          PGEOF
 
           cat > app/src/main/res/drawable/ic_launcher_bg.xml <<'BGEOF'
           <vector xmlns:android="http://schemas.android.com/apk/res/android"
@@ -161,7 +171,10 @@ jobs:
           import java.io.File
           import java.net.HttpURLConnection
           import java.net.URL
+          import java.util.concurrent.Callable
+          import java.util.concurrent.Executors
           import java.util.concurrent.atomic.AtomicBoolean
+          import java.util.concurrent.atomic.AtomicInteger
           import org.json.JSONObject
           import org.jsoup.Jsoup
           import org.jsoup.nodes.Document
@@ -649,6 +662,13 @@ jobs:
                   runCatching {
                       if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
                           val relPath = "${Environment.DIRECTORY_DOWNLOADS}/Libri/$safeFolder"
+                          runCatching {
+                              contentResolver.delete(
+                                  MediaStore.Downloads.EXTERNAL_CONTENT_URI,
+                                  "${MediaStore.Downloads.DISPLAY_NAME}=? AND (${MediaStore.Downloads.RELATIVE_PATH}=? OR ${MediaStore.Downloads.RELATIVE_PATH}=?)",
+                                  arrayOf(safeFile, "$relPath/", relPath)
+                              )
+                          }
                           val cv = ContentValues().apply {
                               put(MediaStore.Downloads.DISPLAY_NAME, safeFile)
                               put(MediaStore.Downloads.MIME_TYPE, "text/html")
@@ -908,22 +928,53 @@ jobs:
                   val author = d0.selectFirst("meta[itemprop=author]")?.attr("content") ?: ""
                   val total = Regex("(\\d+)\\s*total pages").find(d0.text())
                       ?.groupValues?.get(1)?.toInt() ?: 1
+                  val pageChunks = arrayOfNulls<String>(total + 1)
+                  val bl1 = extract(d0)
+                  pageChunks[1] = if (bl1.isNotEmpty()) {
+                      "<section class=\"leaf\" id=\"p1\"><span class=\"folio\">ص 1</span>" +
+                          bodyHtml(bl1, 1) + "</section>"
+                  } else ""
+
+                  val doneCounter = AtomicInteger(1)
+                  runOnUiThread {
+                      progress.progress = (100 / total.coerceAtLeast(1)).coerceIn(0, 100)
+                      status.text = "$prefix$title\nСкачиваю: 1 / $total"
+                  }
+
+                  if (total > 1) {
+                      val pool = Executors.newFixedThreadPool(4)
+                      try {
+                          val futures = (2..total).map { p ->
+                              pool.submit(Callable {
+                                  if (cancelFlag.get()) return@Callable ""
+                                  val doc = Jsoup.parse(fetch("https://ablibrary.net/book_content/b/$id/$p?lang=en"))
+                                  val bl = extract(doc)
+                                  val chunk = if (bl.isNotEmpty()) {
+                                      "<section class=\"leaf\" id=\"p$p\"><span class=\"folio\">ص $p</span>" +
+                                          bodyHtml(bl, p) + "</section>"
+                                  } else ""
+                                  val done = doneCounter.incrementAndGet()
+                                  val pct = ((done * 100) / total).coerceIn(0, 100)
+                                  runOnUiThread {
+                                      progress.progress = pct
+                                      status.text = "$prefix$title\nСкачиваю: $done / $total ($pct%)"
+                                  }
+                                  Thread.sleep(40)
+                                  chunk
+                              })
+                          }
+                          for (idx in futures.indices) {
+                              if (cancelFlag.get()) break
+                              pageChunks[idx + 2] = futures[idx].get()
+                          }
+                      } finally {
+                          pool.shutdownNow()
+                      }
+                  }
+                  if (cancelFlag.get()) return BookData(title, author, 0, "")
                   val leaves = StringBuilder()
                   for (p in 1..total) {
-                      if (cancelFlag.get()) return BookData(title, author, 0, "")
-                      val pct = ((p * 100) / total.coerceAtLeast(1)).coerceIn(0, 100)
-                      runOnUiThread {
-                          progress.progress = pct
-                          status.text = "$prefix$title\nСкачиваю: $p / $total ($pct%)"
-                      }
-                      val doc = Jsoup.parse(fetch("https://ablibrary.net/book_content/b/$id/$p?lang=en"))
-                      val bl = extract(doc)
-                      if (bl.isNotEmpty()) {
-                          leaves.append("<section class=\"leaf\" id=\"p$p\">")
-                              .append("<span class=\"folio\">ص $p</span>")
-                              .append(bodyHtml(bl, p)).append("</section>")
-                      }
-                      Thread.sleep(150)
+                      pageChunks[p]?.let { leaves.append(it) }
                   }
                   return BookData(title, author, total, leaves.toString())
               }
@@ -1320,16 +1371,64 @@ jobs:
           g('closeNotes').onclick=function(){document.querySelectorAll('.grp').forEach(function(d){d.open=false})};
           g('goP').onclick=function(){var e=document.getElementById('p'+g('jp').value);if(e){e.scrollIntoView({behavior:'smooth'});g('sheetBg').classList.remove('open')}};
 
-          var IX=[],H=[],HI=-1;
+          var IX=[],H=[],HI=-1,ALL_H=[];
           function nz(s){return s.replace(/[\u064B-\u065F\u0670\u0640]/g,'').replace(/[\u0623\u0625\u0622]/g,'\u0627').replace(/\u0649/g,'\u064A')}
           function buildSearchIndex(){
             IX=[];
             [].slice.call(g('readArea').querySelectorAll('.mt,.rub,.bayt,.ep')).forEach(function(e){IX.push({e:e,t:nz(e.textContent)})});
           }
           buildSearchIndex();
-          function clr(){IX.forEach(function(o){o.e.classList.remove('hit')});H=[];HI=-1;g('nh').textContent=''}
-          function goH(i){if(!H.length)return;HI=(i+H.length)%H.length;var e=H[HI].e,d=e.closest('details');if(d)d.open=true;e.scrollIntoView({block:'center'});g('nh').textContent=(HI+1)+'/'+H.length}
-          function find(){clr();var q=nz(g('q').value.trim());if(q.length<2)return;IX.forEach(function(o){if(o.t.indexOf(q)>=0){o.e.classList.add('hit');H.push(o)}});g('nh').textContent=H.length?('1/'+H.length):'0';if(H.length)goH(0)}
+          function clr(){
+            IX.forEach(function(o){o.e.classList.remove('hit')});
+            H=[];HI=-1;ALL_H=[];g('nh').textContent='';
+            var old=g('allSearchRes');if(old)old.remove();
+          }
+          function goH(i){
+            if(isMultiVol && ALL_H.length){
+              HI=(i+ALL_H.length)%ALL_H.length;
+              var item=ALL_H[HI];
+              g('nh').textContent=(HI+1)+'/'+ALL_H.length;
+              if(curVol!==item.vol){
+                openVolume(item.vol,0,item.page);
+                setTimeout(function(){
+                  var els=g('readArea').querySelectorAll('.mt,.rub,.bayt,.ep');
+                  if(els[item.idx]){els[item.idx].classList.add('hit');els[item.idx].scrollIntoView({block:'center'})}
+                },60);
+              } else {
+                var els=g('readArea').querySelectorAll('.mt,.rub,.bayt,.ep');
+                IX.forEach(function(o){o.e.classList.remove('hit')});
+                if(els[item.idx]){els[item.idx].classList.add('hit');els[item.idx].scrollIntoView({block:'center'})}
+              }
+              return;
+            }
+            if(!H.length)return;
+            HI=(i+H.length)%H.length;
+            var e=H[HI].e,d=e.closest('details');if(d)d.open=true;
+            e.scrollIntoView({block:'center'});g('nh').textContent=(HI+1)+'/'+H.length;
+          }
+          function find(){
+            clr();
+            var q=nz(g('q').value.trim());
+            if(q.length<2)return;
+            if(isMultiVol){
+              volTpls.forEach(function(tpl){
+                var v=+tpl.dataset.vol;
+                var els=tpl.content.querySelectorAll('.mt,.rub,.bayt,.ep');
+                for(var k=0;k<els.length;k++){
+                  if(nz(els[k].textContent).indexOf(q)>=0){
+                    var lf=els[k].closest('.leaf');
+                    ALL_H.push({vol:v,idx:k,page:lf?lf.id:'p1'});
+                  }
+                }
+              });
+              g('nh').textContent=ALL_H.length?('1/'+ALL_H.length):'0';
+              if(ALL_H.length) goH(0);
+              return;
+            }
+            IX.forEach(function(o){if(o.t.indexOf(q)>=0){o.e.classList.add('hit');H.push(o)}});
+            g('nh').textContent=H.length?('1/'+H.length):'0';
+            if(H.length)goH(0);
+          }
           var tm=null;g('q').oninput=function(){clearTimeout(tm);tm=setTimeout(find,240)};
           g('nx').onclick=function(){goH(HI+1)};g('pv').onclick=function(){goH(HI-1)};
 
