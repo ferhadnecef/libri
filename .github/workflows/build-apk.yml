@@ -48,6 +48,23 @@ jobs:
             kotlinOptions {
               jvmTarget = "1.8"
             }
+            signingConfigs {
+              release {
+                def kp = new Properties()
+                def kpf = rootProject.file("keystore.properties")
+                if (kpf.exists()) { kpf.withInputStream { kp.load(it) } }
+                storeFile rootProject.file(kp.getProperty("storeFile", "release.keystore"))
+                storePassword kp.getProperty("storePassword", "")
+                keyAlias kp.getProperty("keyAlias", "")
+                keyPassword kp.getProperty("keyPassword", "")
+              }
+            }
+            buildTypes {
+              release {
+                minifyEnabled false
+                signingConfig signingConfigs.release
+              }
+            }
           }
           dependencies { implementation "org.jsoup:jsoup:1.17.2" }
           APPEOF
@@ -353,12 +370,25 @@ jobs:
           ap();
           </script></body></html>
           RDEOF
+      - name: setup keystore
+        env:
+          KEYSTORE_B64: ${{ secrets.KEYSTORE_B64 }}
+          KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
+        run: |
+          echo "$KEYSTORE_B64" | base64 -d > release.keystore
+          cat > keystore.properties <<EOF
+          storeFile=release.keystore
+          storePassword=$KEY_PASSWORD
+          keyAlias=$KEY_ALIAS
+          keyPassword=$KEY_PASSWORD
+          EOF
       - name: build
         run: |
           curl -sL -o /tmp/gradle.zip https://services.gradle.org/distributions/gradle-8.6-bin.zip
           unzip -q /tmp/gradle.zip -d /opt
-          /opt/gradle-8.6/bin/gradle :app:assembleDebug --no-daemon -q
+          /opt/gradle-8.6/bin/gradle :app:assembleRelease --no-daemon -q
       - uses: actions/upload-artifact@v4
         with:
           name: apk
-          path: app/build/outputs/apk/debug/app-debug.apk
+          path: app/build/outputs/apk/release/app-release.apk
