@@ -213,8 +213,12 @@ jobs:
               val pickTargetFile get() = t("Выберите файл для добавления", "Əlavə etmək üçün fayl seçin", "اختر ملفاً للإضافة إليه")
               val noFilesToAppend get() = t("Нет сохранённых файлов для добавления", "Əlavə etmək üçün fayl yoxdur", "لا توجد ملفات محفوظة للإضافة إليها")
               val actShare get() = t("Отправить", "Göndər", "إرسال")
+              val actRename get() = t("Переименовать", "Adını dəyiş", "إعادة تسمية")
               val actFav get() = t("Избранное", "Seçilmişlər", "المفضلة")
               val actDelete get() = t("Удалить", "Sil", "حذف")
+              val save get() = t("Сохранить", "Saxla", "حفظ")
+              val confirmPinnedCheck get() = t("Подтверждаю удаление избранных", "Seçilmişlərin silinməsini təsdiqləyirəm", "أؤكد حذف الكتب المفضلة")
+              fun confirmDeleteSelected(n: Int) = t("Удалить выбранные книги ($n)?", "Seçilmiş kitablar ($n) silinsin?", "هل تريد حذف الكتب المحددة ($n)؟")
               val searchInBooks get() = t("Поиск в книгах", "Kitablarda axtar", "بحث في الكتب")
               val searchInBooksHint get() = t("Слово или фраза…", "Söz və ya ifadə…", "كلمة أو عبارة…")
               val searchBtn get() = t("Найти", "Axtar", "بحث")
@@ -1028,8 +1032,14 @@ jobs:
           import android.content.Intent
           import android.content.pm.PackageManager
           import android.content.res.Configuration
+          import android.graphics.Canvas
           import android.graphics.Color
+          import android.graphics.ColorFilter
+          import android.graphics.Paint
+          import android.graphics.Path
+          import android.graphics.PixelFormat
           import android.graphics.Typeface
+          import android.graphics.drawable.Drawable
           import android.graphics.drawable.GradientDrawable
           import android.net.Uri
           import android.os.Build
@@ -1053,6 +1063,8 @@ jobs:
           import android.widget.CheckBox
           import android.widget.EditText
           import android.widget.FrameLayout
+          import android.widget.ImageButton
+          import android.widget.ImageView
           import android.widget.LinearLayout
           import android.widget.ProgressBar
           import android.widget.ScrollView
@@ -1074,6 +1086,7 @@ jobs:
               private lateinit var cbAppend: CheckBox
               private lateinit var list: LinearLayout
               private lateinit var selectionBar: LinearLayout
+              private lateinit var btnSelRename: ImageButton
               private val selectedFiles = linkedSetOf<String>()
               private var pendingOpenVol = 0
               private var pendingOpenPage: String? = null
@@ -1350,19 +1363,19 @@ jobs:
                           Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL
                       ).apply { bottomMargin = dp(18) }
                   }
-                  fun barBtn(label: String, color: Int, onClick: () -> Unit) = Button(this).apply {
-                      text = label
-                      isAllCaps = false
-                      textSize = 13f
-                      setTextColor(color)
+                  fun barIconBtn(kind: Int, color: Int, desc: String, onClick: () -> Unit) = ImageButton(this).apply {
+                      contentDescription = desc
+                      setImageDrawable(makeBarIcon(kind, color))
+                      scaleType = ImageView.ScaleType.CENTER
                       setBackgroundColor(Color.TRANSPARENT)
-                      setPadding(dp(14), 0, dp(14), 0)
-                      layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, dp(48))
+                      layoutParams = LinearLayout.LayoutParams(dp(48), dp(48))
                       setOnClickListener { onClick() }
                   }
-                  selectionBar.addView(barBtn(L.actShare, fgCol) { shareSelected() })
-                  selectionBar.addView(barBtn("★ " + L.actFav, emerald) { toggleFavSelected() })
-                  selectionBar.addView(barBtn(L.actDelete, Color.parseColor("#EF4444")) { deleteSelected() })
+                  selectionBar.addView(barIconBtn(0, fgCol, L.actShare) { shareSelected() })
+                  btnSelRename = barIconBtn(1, fgCol, L.actRename) { renameSelected() }
+                  selectionBar.addView(btnSelRename)
+                  selectionBar.addView(barIconBtn(2, emerald, L.actFav) { toggleFavSelected() })
+                  selectionBar.addView(barIconBtn(3, Color.parseColor("#EF4444"), L.actDelete) { deleteSelected() })
 
                   val root = FrameLayout(this)
                   root.addView(scrollPanel)
@@ -1551,6 +1564,7 @@ jobs:
                   val existingNames = fs.map { it.name }.toSet()
                   selectedFiles.retainAll(existingNames)
                   selectionBar.visibility = if (selectedFiles.isEmpty()) View.GONE else View.VISIBLE
+                  btnSelRename.visibility = if (selectedFiles.size == 1) View.VISIBLE else View.GONE
 
                   if (fs.isEmpty()) {
                       val empty = TextView(this).apply {
@@ -1644,6 +1658,116 @@ jobs:
                   refresh()
               }
 
+              private fun makeBarIcon(kind: Int, color: Int): Drawable = object : Drawable() {
+                  private val p = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                      this.color = color
+                      style = Paint.Style.STROKE
+                      strokeWidth = dp(1).toFloat().coerceAtLeast(2.4f)
+                      strokeCap = Paint.Cap.ROUND
+                      strokeJoin = Paint.Join.ROUND
+                  }
+                  override fun getIntrinsicWidth(): Int = dp(20)
+                  override fun getIntrinsicHeight(): Int = dp(20)
+                  override fun draw(c: Canvas) {
+                      val w = bounds.width().toFloat()
+                      val h = bounds.height().toFloat()
+                      val l = bounds.left.toFloat()
+                      val t = bounds.top.toFloat()
+                      when (kind) {
+                          0 -> {
+                              c.drawLine(l + w * 0.5f, t + h * 0.14f, l + w * 0.5f, t + h * 0.68f, p)
+                              c.drawLine(l + w * 0.30f, t + h * 0.34f, l + w * 0.5f, t + h * 0.14f, p)
+                              c.drawLine(l + w * 0.70f, t + h * 0.34f, l + w * 0.5f, t + h * 0.14f, p)
+                              val tray = Path().apply {
+                                  moveTo(l + w * 0.16f, t + h * 0.56f)
+                                  lineTo(l + w * 0.16f, t + h * 0.84f)
+                                  lineTo(l + w * 0.84f, t + h * 0.84f)
+                                  lineTo(l + w * 0.84f, t + h * 0.56f)
+                              }
+                              c.drawPath(tray, p)
+                          }
+                          1 -> {
+                              val pen = Path().apply {
+                                  moveTo(l + w * 0.20f, t + h * 0.80f)
+                                  lineTo(l + w * 0.26f, t + h * 0.58f)
+                                  lineTo(l + w * 0.70f, t + h * 0.14f)
+                                  lineTo(l + w * 0.86f, t + h * 0.30f)
+                                  lineTo(l + w * 0.42f, t + h * 0.74f)
+                                  close()
+                              }
+                              c.drawPath(pen, p)
+                          }
+                          2 -> {
+                              val star = Path().apply {
+                                  moveTo(l + w * 0.50f, t + h * 0.10f)
+                                  lineTo(l + w * 0.62f, t + h * 0.36f)
+                                  lineTo(l + w * 0.90f, t + h * 0.40f)
+                                  lineTo(l + w * 0.70f, t + h * 0.60f)
+                                  lineTo(l + w * 0.75f, t + h * 0.88f)
+                                  lineTo(l + w * 0.50f, t + h * 0.74f)
+                                  lineTo(l + w * 0.25f, t + h * 0.88f)
+                                  lineTo(l + w * 0.30f, t + h * 0.60f)
+                                  lineTo(l + w * 0.10f, t + h * 0.40f)
+                                  lineTo(l + w * 0.38f, t + h * 0.36f)
+                                  close()
+                              }
+                              c.drawPath(star, p)
+                          }
+                          else -> {
+                              c.drawLine(l + w * 0.16f, t + h * 0.26f, l + w * 0.84f, t + h * 0.26f, p)
+                              c.drawLine(l + w * 0.36f, t + h * 0.14f, l + w * 0.64f, t + h * 0.14f, p)
+                              c.drawRect(l + w * 0.24f, t + h * 0.26f, l + w * 0.76f, t + h * 0.86f, p)
+                              c.drawLine(l + w * 0.42f, t + h * 0.42f, l + w * 0.42f, t + h * 0.70f, p)
+                              c.drawLine(l + w * 0.58f, t + h * 0.42f, l + w * 0.58f, t + h * 0.70f, p)
+                          }
+                      }
+                  }
+                  override fun setAlpha(alpha: Int) { p.alpha = alpha }
+                  override fun setColorFilter(cf: ColorFilter?) { p.colorFilter = cf }
+                  @Suppress("DEPRECATION")
+                  override fun getOpacity(): Int = PixelFormat.TRANSLUCENT
+              }
+
+              private fun renameSelected() {
+                  val name = selectedFiles.firstOrNull() ?: return
+                  val f = File(filesDir, name)
+                  if (!f.exists()) return
+                  val (curTitle, _) = readBookMeta(f)
+                  val dark = isDarkMode()
+                  val surCol = if (dark) Color.parseColor("#0F1512") else Color.parseColor("#FFFFFF")
+                  val fgCol = if (dark) Color.parseColor("#ECFDF5") else Color.parseColor("#1D1D1B")
+                  val lineCol = if (dark) Color.parseColor("#1E2D26") else Color.parseColor("#DCD8CC")
+                  val box = FrameLayout(this).apply { setPadding(dp(18), dp(12), dp(18), dp(4)) }
+                  val edit = EditText(this).apply {
+                      setText(curTitle)
+                      setTextColor(fgCol)
+                      isSingleLine = true
+                      setPadding(dp(16), dp(10), dp(16), dp(10))
+                      background = pillBg(surCol, 22, lineCol)
+                  }
+                  box.addView(edit)
+                  AlertDialog.Builder(this)
+                      .setTitle(L.actRename)
+                      .setView(box)
+                      .setPositiveButton(L.save) { _, _ ->
+                          val next = edit.text.toString().trim()
+                          if (next.isNotEmpty() && next != curTitle) {
+                              val escHtml = next.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
+                              val escJs = next.replace("\\", "\\\\").replace("'", "\\'")
+                              runCatching {
+                                  var html = f.readText()
+                                  html = html.replaceFirst(Regex("<title>.*?</title>"), "<title>$escHtml</title>")
+                                  html = html.replaceFirst(Regex("BTITLE='.*?'"), "BTITLE='$escJs'")
+                                  f.writeText(html)
+                              }
+                          }
+                          selectedFiles.clear()
+                          refresh()
+                      }
+                      .setNegativeButton(L.cancel, null)
+                      .show()
+              }
+
               private fun toggleFavSelected() {
                   val sp = getSharedPreferences("libri_pins", MODE_PRIVATE)
                   val cur = sp.getStringSet("pinned", emptySet()).orEmpty().toMutableSet()
@@ -1668,14 +1792,27 @@ jobs:
                       refresh()
                   }
                   if (pinnedCount > 0) {
-                      AlertDialog.Builder(this)
+                      val box = FrameLayout(this).apply { setPadding(dp(20), dp(6), dp(20), dp(4)) }
+                      val cb = CheckBox(this).apply { text = L.confirmPinnedCheck }
+                      box.addView(cb)
+                      val dlg = AlertDialog.Builder(this)
                           .setTitle(L.actDelete)
                           .setMessage(L.confirmDeletePinned(pinnedCount))
+                          .setView(box)
+                          .setPositiveButton(L.yes) { _, _ -> doDelete() }
+                          .setNegativeButton(L.no, null)
+                          .create()
+                      dlg.show()
+                      val yesBtn = dlg.getButton(AlertDialog.BUTTON_POSITIVE)
+                      yesBtn.isEnabled = false
+                      cb.setOnCheckedChangeListener { _, checked -> yesBtn.isEnabled = checked }
+                  } else {
+                      AlertDialog.Builder(this)
+                          .setTitle(L.actDelete)
+                          .setMessage(L.confirmDeleteSelected(selectedFiles.size))
                           .setPositiveButton(L.yes) { _, _ -> doDelete() }
                           .setNegativeButton(L.no, null)
                           .show()
-                  } else {
-                      doDelete()
                   }
               }
 
