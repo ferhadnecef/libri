@@ -2286,7 +2286,6 @@ jobs:
                                           val mEnd = (prefixEll.length + (origEnd - from)).coerceAtMost(snip.length)
                                           val lbl = buildString {
                                               append(curVolTitle)
-                                              if (curVol > 0 && !curVolTitle.contains("ج")) append(" · ج ").append(curVol)
                                               append(" · ص ").append(pageNum).append("\n").append(snip)
                                           }
                                           hits.add(SearchHit(f, curVol, "p$pageNum", lbl, mStart, mEnd))
@@ -3291,13 +3290,18 @@ jobs:
             volTpls.forEach(function(t){
               var c=document.createElement('div');
               c.className='vol-card';
-              c.innerHTML='<div class="vn">'+(t.dataset.title||('الجزء '+t.dataset.vol))+'</div><div class="vp">#'+t.dataset.vol+' · '+t.dataset.pages+' صفحة</div>';
+              c.innerHTML='<div class="vn">'+(t.dataset.title||BTITLE)+'</div><div class="vp">'+t.dataset.pages+' صفحة</div>';
               c.onclick=function(){openVolume(+t.dataset.vol,0,null)};
               g('volGrid').appendChild(c);
             });
           } else {
             indexCurrentArea();
             updatePagePill();
+          }
+
+          function volLabelFor(v){
+            var t=volTpls.find(function(x){return +x.dataset.vol===+v});
+            return t?(t.dataset.title||'').trim():'';
           }
 
           function currentPageLabel(){
@@ -3387,7 +3391,8 @@ jobs:
           g('favBg').onclick=function(e){if(e.target===this)this.classList.remove('open')};
           g('addFavNow').onclick=function(){
             var p=currentPageLabel(), v=isMultiVol?(curVol||1):1;
-            var lbl=(isMultiVol && curVol>0?('الجزء '+curVol+' · '):'')+p.replace('p','ص ');
+            var vl=isMultiVol && curVol>0?volLabelFor(curVol):'';
+            var lbl=(vl?(vl+' · '):'')+p.replace('p','ص ');
             var arr=loadArr(FK);
             arr.unshift({vol:v,page:p,label:lbl,ts:Date.now(),pinned:false});
             saveArr(FK,arr); renderFavs(); toast('تمت الإضافة للمفضلة');
@@ -3483,7 +3488,8 @@ jobs:
               c.style.cssText='flex-direction:column;align-items:stretch;border-radius:18px;padding:12px 14px;cursor:pointer';
               var meta=document.createElement('div');
               meta.style.cssText='font-size:13px;font-weight:700;color:var(--ac);font-family:system-ui,sans-serif;margin-bottom:4px';
-              meta.textContent=(isMultiVol?('الجزء '+item.vol+' · '):'')+'ص '+(item.pLabel||item.page.replace('p',''));
+              var vl=isMultiVol?volLabelFor(item.vol):'';
+              meta.textContent=(vl?(vl+' · '):'')+'ص '+(item.pLabel||item.page.replace('p',''));
               var snip=document.createElement('div');
               snip.style.cssText='font-size:16px;line-height:1.6;color:var(--fg)';
               snip.innerHTML=item.snipHtml||'';
@@ -3552,7 +3558,7 @@ jobs:
             var tpl=(isMultiVol && curVol>0) ? volTpls.find(function(t){return +t.dataset.vol===curVol}) : null;
             var bookName=((tpl && tpl.dataset.title) ? tpl.dataset.title : BTITLE).replace(/\s*Vol\.\s*\d+/gi,'').trim();
             var bookAuth=(tpl && tpl.dataset.author!==undefined && tpl.dataset.author!=='') ? tpl.dataset.author : BAUTH;
-            var vLbl=(tpl && tpl.dataset.vnum) ? tpl.dataset.vnum : (BVOL ? BVOL : (isMultiVol && curVol>0 ? ('الجزء '+curVol) : ''));
+            var vLbl=(tpl && tpl.dataset.vnum) ? tpl.dataset.vnum : ((!isMultiVol && BVOL) ? BVOL : '');
             var vTitle=(vLbl && bookName.indexOf(vLbl)<0) ? (bookName+' — '+vLbl) : bookName;
             var out=txt+'\n\nالمصدر: '+vTitle+(bookAuth?(' ('+bookAuth+')'):'')+' — '+p;
             if(withLink){
@@ -3635,7 +3641,7 @@ jobs:
               updatePagePill();
               try{localStorage.setItem(PK,JSON.stringify({vol:curVol,y:y,p:currentPageLabel()}))}catch(e){}
               clearTimeout(histTm);
-              histTm=setTimeout(function(){recordHistory(curVol,currentPageLabel(),isMultiVol?('الجزء '+curVol):BTITLE)},1200);
+              histTm=setTimeout(function(){recordHistory(curVol,currentPageLabel(),isMultiVol?(volLabelFor(curVol)||BTITLE):BTITLE)},1200);
             }
           },{passive:true});
 
@@ -3643,7 +3649,8 @@ jobs:
             var lp=JSON.parse(localStorage.getItem(PK)||'null');
             if(lp && (lp.y>40 || lp.vol>0)){
               g('resumeBan').classList.add('show');
-              g('resumeSub').textContent=(isMultiVol && lp.vol>0?('الجزء '+lp.vol+' · '):'')+(lp.p?lp.p.replace('p','ص '):'');
+              var rLbl=(isMultiVol && lp.vol>0)?volLabelFor(lp.vol):'';
+              g('resumeSub').textContent=(rLbl?(rLbl+' · '):'')+(lp.p?lp.p.replace('p','ص '):'');
               g('resumeBan').onclick=function(){
                 if(isMultiVol && lp.vol>0) openVolume(lp.vol,lp.y,null);
                 else scrollTo(0,lp.y);
