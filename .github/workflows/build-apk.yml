@@ -195,6 +195,10 @@ jobs:
               val actShare get() = t("Поделиться", "Paylaş", "مشاركة")
               val actFav get() = t("Избранное", "Seçilmişlər", "المفضلة")
               val actDelete get() = t("Удалить", "Sil", "حذف")
+              val searchInBooks get() = t("Поиск в книгах", "Kitablarda axtar", "بحث في الكتب")
+              val searchInBooksHint get() = t("Слово или фраза…", "Söz və ya ifadə…", "كلمة أو عبارة…")
+              val searchBtn get() = t("Найти", "Axtar", "بحث")
+              fun searchHitsTitle(n: Int) = t("Найдено совпадений: $n", "Tapılan nəticələr: $n", "النتائج: $n")
               fun confirmDeletePinned(n: Int) = t(
                   "Среди выбранных есть избранные книги ($n). Точно удалить?",
                   "Seçilənlər arasında seçilmiş kitablar var ($n). Silmək istəyirsiniz?",
@@ -1029,6 +1033,9 @@ jobs:
               private lateinit var list: LinearLayout
               private lateinit var selectionBar: LinearLayout
               private val selectedFiles = linkedSetOf<String>()
+              private var pendingOpenVol = 0
+              private var pendingOpenPage: String? = null
+              private var pendingOpenQuery: String? = null
 
               private fun dp(v: Int): Int = TypedValue.applyDimension(
                   TypedValue.COMPLEX_UNIT_DIP, v.toFloat(), resources.displayMetrics
@@ -1174,12 +1181,29 @@ jobs:
                       setPadding(dp(4), dp(4), dp(4), dp(14))
                   }
 
+                  val listHeader = LinearLayout(this).apply {
+                      orientation = LinearLayout.HORIZONTAL
+                      gravity = Gravity.CENTER_VERTICAL
+                      setPadding(dp(4), dp(4), 0, dp(8))
+                  }
                   val listTitle = TextView(this).apply {
                       text = L.listTitle
                       textSize = 15f
                       setTextColor(fgCol)
-                      setPadding(dp(4), dp(4), dp(4), dp(8))
+                      layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
                   }
+                  val btnSearchLocal = Button(this).apply {
+                      text = "🔍 " + L.searchInBooks
+                      isAllCaps = false
+                      textSize = 12.5f
+                      setTextColor(fgCol)
+                      setPadding(dp(14), 0, dp(14), 0)
+                      background = pillBg(surCol, 18, lineCol)
+                      layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, dp(36))
+                      setOnClickListener { showLocalSearchDialog() }
+                  }
+                  listHeader.addView(listTitle)
+                  listHeader.addView(btnSearchLocal)
 
                   list = LinearLayout(this).apply {
                       orientation = LinearLayout.VERTICAL
@@ -1193,7 +1217,7 @@ jobs:
                   panel.addView(cbAppend)
                   panel.addView(progress)
                   panel.addView(status)
-                  panel.addView(listTitle)
+                  panel.addView(listHeader)
                   panel.addView(list)
 
                   scrollPanel = ScrollView(this).apply {
@@ -1216,8 +1240,19 @@ jobs:
                       webViewClient = object : WebViewClient() {
                           override fun onPageFinished(view: WebView?, url: String?) {
                               super.onPageFinished(view, url)
+                              val pv = pendingOpenVol
+                              val pp = pendingOpenPage
+                              val pq = pendingOpenQuery
+                              pendingOpenVol = 0
+                              pendingOpenPage = null
+                              pendingOpenQuery = null
+                              val jumpJs = if (pp != null) {
+                                  val qEsc = JSONObject.quote(pq ?: "")
+                                  val pEsc = JSONObject.quote(pp)
+                                  "setTimeout(function(){var pv=$pv,pp=$pEsc,pq=$qEsc;if(typeof openVolume==='function'&&typeof isMultiVol!=='undefined'&&isMultiVol&&pv>0){openVolume(pv,0,pp)}else{var pe=document.getElementById(pp);if(pe)pe.scrollIntoView({block:'center'})}if(pq&&typeof nz==='function'){setTimeout(function(){var nq=nz(pq.trim());var scope=document.getElementById(pp)||document.getElementById('readArea');if(scope){var els=scope.querySelectorAll('.mt,.rub,.bayt,.ep');for(var i=0;i<els.length;i++){if(nz(els[i].textContent).indexOf(nq)>=0){els[i].classList.add('hit');els[i].scrollIntoView({block:'center'});break}}}},120)}},80);"
+                              } else ""
                               view?.evaluateJavascript(
-                                  "(function(){var s=document.createElement('style');s.textContent='.wrap{width:100%!important}';document.head.appendChild(s);if(!window.__libriW){window.__libriW=1;var oa=window.apply;if(typeof oa==='function'){window.apply=function(){oa();if(window.S&&+S.wd>=980)document.documentElement.style.setProperty('--wd','100%')};window.apply()}}})()",
+                                  "(function(){var s=document.createElement('style');s.textContent='.wrap{width:100%!important}';document.head.appendChild(s);if(!window.__libriW){window.__libriW=1;var oa=window.apply;if(typeof oa==='function'){window.apply=function(){oa();if(window.S&&+S.wd>=980)document.documentElement.style.setProperty('--wd','100%')};window.apply()}}$jumpJs})()",
                                   null
                               )
                           }
@@ -1619,7 +1654,110 @@ jobs:
                   }
               }
 
-              private fun open(f: File) {
+              private fun nzAr(s: String): String = s
+                  .replace(Regex("[\\u064B-\\u065F\\u0670\\u0640]"), "")
+                  .replace('أ', 'ا').replace('إ', 'ا').replace('آ', 'ا')
+                  .replace('ى', 'ي')
+                  .lowercase()
+
+              private fun showLocalSearchDialog() {
+                  val dark = isDarkMode()
+                  val surCol = if (dark) Color.parseColor("#0F1512") else Color.parseColor("#FFFFFF")
+                  val fgCol = if (dark) Color.parseColor("#ECFDF5") else Color.parseColor("#1D1D1B")
+                  val mutCol = if (dark) Color.parseColor("#8EA398") else Color.parseColor("#6B6A63")
+                  val lineCol = if (dark) Color.parseColor("#1E2D26") else Color.parseColor("#DCD8CC")
+                  val box = FrameLayout(this).apply { setPadding(dp(18), dp(12), dp(18), dp(4)) }
+                  val qEdit = EditText(this).apply {
+                      hint = L.searchInBooksHint
+                      setHintTextColor(mutCol)
+                      setTextColor(fgCol)
+                      isSingleLine = true
+                      setPadding(dp(16), dp(10), dp(16), dp(10))
+                      background = pillBg(surCol, 22, lineCol)
+                  }
+                  box.addView(qEdit)
+                  AlertDialog.Builder(this)
+                      .setTitle(L.searchInBooks)
+                      .setView(box)
+                      .setPositiveButton(L.searchBtn) { _, _ ->
+                          val q = qEdit.text.toString().trim()
+                          if (q.length >= 2) searchInsideAllBooks(q)
+                      }
+                      .setNegativeButton(L.cancel, null)
+                      .show()
+              }
+
+              private fun searchInsideAllBooks(query: String) {
+                  status.text = L.searching(query)
+                  val nq = nzAr(query)
+                  Thread {
+                      data class Hit(val file: File, val vol: Int, val page: String, val label: String)
+                      val hits = mutableListOf<Hit>()
+                      val files = filesDir.listFiles().orEmpty()
+                          .filter { it.name.startsWith("book") && it.name.endsWith(".html") }
+                          .sortedByDescending { it.lastModified() }
+                      val leafPat = Regex("<section class=\"leaf\" id=\"p(\\d+)\">(.*?)</section>", RegexOption.DOT_MATCHES_ALL)
+                      val tplPat = Regex("<template class=\"vol-tpl\" data-vol=\"(\\d+)\"[^>]*data-title=\"([^\"]*)\"")
+                      val tagPat = Regex("<[^>]+>")
+
+                      for (f in files) {
+                          if (hits.size >= 45) break
+                          val (bookTitle, _) = readBookMeta(f)
+                          val raw = runCatching { f.readText() }.getOrNull() ?: continue
+                          val startIdx = raw.indexOf("<div id=\"readArea\">")
+                          if (startIdx < 0) continue
+                          val endIdx = raw.indexOf("<div class=\"sel-bar\"", startIdx).let { if (it < 0) raw.length else it }
+                          val body = raw.substring(startIdx, endIdx)
+
+                          val tplMatches = tplPat.findAll(body).map {
+                              Triple(it.range.first, it.groupValues[1].toIntOrNull() ?: 0, it.groupValues[2])
+                          }.toList()
+
+                          var fileHits = 0
+                          for (m in leafPat.findAll(body)) {
+                              if (hits.size >= 45 || fileHits >= 6) break
+                              val plain = tagPat.replace(m.groupValues[2], " ").replace(Regex("\\s+"), " ").trim()
+                              val norm = nzAr(plain)
+                              val idx = norm.indexOf(nq)
+                              if (idx < 0) continue
+                              val pos = m.range.first
+                              val volInfo = tplMatches.lastOrNull { it.first < pos }
+                              val volNum = volInfo?.second ?: 0
+                              val volTitle = volInfo?.third?.ifBlank { bookTitle } ?: bookTitle
+                              val pageNum = m.groupValues[1]
+                              val from = (idx - 24).coerceAtLeast(0)
+                              val to = (idx + nq.length + 48).coerceAtMost(plain.length)
+                              val snip = (if (from > 0) "…" else "") + plain.substring(from, to) + (if (to < plain.length) "…" else "")
+                              val lbl = buildString {
+                                  append(volTitle)
+                                  if (volNum > 0 && !volTitle.contains("ج")) append(" · ج ").append(volNum)
+                                  append(" · ص ").append(pageNum).append("\n").append(snip)
+                              }
+                              hits.add(Hit(f, volNum, "p$pageNum", lbl))
+                              fileHits++
+                          }
+                      }
+                      runOnUiThread {
+                          if (hits.isEmpty()) {
+                              status.text = L.nothingFound(query)
+                              return@runOnUiThread
+                          }
+                          status.text = L.searchHitsTitle(hits.size)
+                          AlertDialog.Builder(this)
+                              .setTitle(L.searchHitsTitle(hits.size))
+                              .setItems(hits.map { it.label }.toTypedArray()) { _, which ->
+                                  val h = hits[which]
+                                  open(h.file, h.vol, h.page, query)
+                              }
+                              .show()
+                      }
+                  }.start()
+              }
+
+              private fun open(f: File, vol: Int = 0, pageId: String? = null, query: String? = null) {
+                  pendingOpenVol = vol
+                  pendingOpenPage = pageId
+                  pendingOpenQuery = query
                   scrollPanel.visibility = View.GONE
                   web.visibility = View.VISIBLE
                   web.loadUrl("file://" + f.absolutePath)
