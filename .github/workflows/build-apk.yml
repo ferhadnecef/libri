@@ -1499,6 +1499,7 @@ jobs:
                       webViewClient = object : WebViewClient() {
                           override fun onPageFinished(view: WebView?, url: String?) {
                               super.onPageFinished(view, url)
+                              if (url.isNullOrEmpty() || url == "about:blank") return
                               val pv = pendingOpenVol
                               val pp = pendingOpenPage
                               val pq = pendingOpenQuery
@@ -1511,9 +1512,15 @@ jobs:
                                   "setTimeout(function(){window.__fromGlobalSearch=true;var pv=$pv,pp=$pEsc,pq=$qEsc;if(typeof openVolume==='function'&&typeof isMultiVol!=='undefined'&&isMultiVol&&pv>0){openVolume(pv,0,pp)}else{var pe=document.getElementById(pp);if(pe)pe.scrollIntoView({block:'center'})}if(pq&&typeof nz==='function'){setTimeout(function(){var nq=nz(pq.trim());var scope=document.getElementById(pp)||document.getElementById('readArea');if(scope){var els=scope.querySelectorAll('.mt,.rub,.bayt,.ep');for(var i=0;i<els.length;i++){if(nz(els[i].textContent).indexOf(nq)>=0){els[i].classList.add('hit');els[i].scrollIntoView({block:'center'});break}}}},120)}},80);"
                               } else ""
                               view?.evaluateJavascript(
-                                  "(function(){var s=document.createElement('style');s.textContent='.wrap{width:100%!important}.hit{outline:2px solid var(--ac)!important;outline-offset:3px!important;background:var(--ac-soft)!important;color:var(--fg)!important;border-radius:10px!important;padding:4px 8px!important}';document.head.appendChild(s);if(!window.__libriW){window.__libriW=1;var oa=window.apply;if(typeof oa==='function'){window.apply=function(){oa();if(window.S){var w=+S.wd;document.documentElement.style.setProperty('--wd',w>=980?'100%':(w<=560?'min(520px,78%)':'min(740px,92%)'))}};window.apply()}}$jumpJs})()",
-                                  null
-                              )
+                                  "(function(){var s=document.createElement('style');s.textContent='.wrap{width:100%!important}.hit{outline:2px solid var(--ac)!important;outline-offset:3px!important;background:var(--ac-soft)!important;color:var(--fg)!important;border-radius:10px!important;padding:4px 8px!important}';document.head.appendChild(s);if(!window.__libriW){window.__libriW=1;var oa=window.apply;if(typeof oa==='function'){window.apply=function(){oa();if(window.S){var w=+S.wd;document.documentElement.style.setProperty('--wd',w>=980?'100%':(w<=560?'min(520px,78%)':'min(740px,92%)'))}};window.apply()}}$jumpJs})()"
+                              ) {
+                                  if (web.visibility == View.VISIBLE) {
+                                      web.animate().cancel()
+                                      web.animate().alpha(1f).setDuration(180L).withEndAction {
+                                          if (web.alpha > 0.9f) scrollPanel.visibility = View.GONE
+                                      }.start()
+                                  }
+                              }
                           }
                       }
                       addJavascriptInterface(object {
@@ -1736,16 +1743,19 @@ jobs:
               }
 
               private fun closeReader() {
-                  web.visibility = View.GONE
-                  web.loadUrl("about:blank")
                   scrollPanel.visibility = View.VISIBLE
                   val dark = isDarkMode()
                   applyBars(if (dark) Color.parseColor("#000000") else Color.parseColor("#FBFAF7"), !dark)
                   refresh()
-                  if (reopenSearchOnClose && lastSearchHits.isNotEmpty()) {
-                      reopenSearchOnClose = false
-                      showSearchResultsDialog()
-                  }
+                  web.animate().cancel()
+                  web.animate().alpha(0f).setDuration(140L).withEndAction {
+                      web.visibility = View.GONE
+                      web.loadUrl("about:blank")
+                      if (reopenSearchOnClose && lastSearchHits.isNotEmpty()) {
+                          reopenSearchOnClose = false
+                          showSearchResultsDialog()
+                      }
+                  }.start()
               }
 
               override fun onBackPressed() {
@@ -2463,14 +2473,21 @@ jobs:
               }
 
               private fun open(f: File, vol: Int = 0, pageId: String? = null, query: String? = null) {
-                  upgradeBookShellIfNeeded(f)
                   if (pageId == null) reopenSearchOnClose = false
                   pendingOpenVol = vol
                   pendingOpenPage = pageId
                   pendingOpenQuery = query
-                  scrollPanel.visibility = View.GONE
+                  web.animate().cancel()
+                  web.alpha = 0f
                   web.visibility = View.VISIBLE
-                  web.loadUrl("file://" + f.absolutePath)
+                  Thread {
+                      upgradeBookShellIfNeeded(f)
+                      runOnUiThread {
+                          if (web.visibility == View.VISIBLE) {
+                              web.loadUrl("file://" + f.absolutePath)
+                          }
+                      }
+                  }.start()
               }
 
               private fun parseBookIds(s: String): List<Int> {
@@ -3008,7 +3025,7 @@ jobs:
           <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
           <meta name="libri-tpl" content="__TPL_VER__">
           <meta name="libri-ids" content="__IDS_LABEL__">
-          <title>__TITLE__</title><style>
+          <title>__TITLE__</title><script>(function(){try{var p=JSON.parse(localStorage.getItem('libri_prefs_v3')||'{}');var t=p.theme||'auto';if(t==='auto')t=matchMedia('(prefers-color-scheme:dark)').matches?'dark':'light';document.documentElement.setAttribute('data-theme',t)}catch(e){}})()</script><style>
           @font-face{font-family:'LibriBook';src:url('data:font/woff2;base64,__FONT_AMIRI__') format('woff2');font-display:swap}
           @font-face{font-family:'LibriSimple';src:url('data:font/woff2;base64,__FONT_CAIRO__') format('woff2');font-display:swap}
           :root{
