@@ -130,7 +130,11 @@ jobs:
 
           import android.app.Activity
           import android.app.AlertDialog
+          import android.content.ClipData
+          import android.content.ClipboardManager
           import android.content.ContentValues
+          import android.content.Context
+          import android.content.Intent
           import android.content.res.Configuration
           import android.graphics.Color
           import android.graphics.drawable.GradientDrawable
@@ -342,6 +346,25 @@ jobs:
                                   runCatching { applyBars(Color.parseColor(hex), isLight) }
                               }
                           }
+
+                          @JavascriptInterface
+                          fun copyText(text: String) {
+                              runOnUiThread {
+                                  val cm = getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
+                                  cm?.setPrimaryClip(ClipData.newPlainText("libri", text))
+                              }
+                          }
+
+                          @JavascriptInterface
+                          fun shareText(text: String) {
+                              runOnUiThread {
+                                  val i = Intent(Intent.ACTION_SEND).apply {
+                                      type = "text/plain"
+                                      putExtra(Intent.EXTRA_TEXT, text)
+                                  }
+                                  startActivity(Intent.createChooser(i, "مشاركة"))
+                              }
+                          }
                       }, "LibriNative")
                   }
 
@@ -398,9 +421,11 @@ jobs:
                   val mutCol = if (dark) Color.parseColor("#8EA398") else Color.parseColor("#6B6A63")
                   val lineCol = if (dark) Color.parseColor("#1E2D26") else Color.parseColor("#DCD8CC")
 
+                  val pinned = getSharedPreferences("libri_pins", MODE_PRIVATE)
+                      .getStringSet("pinned", emptySet()).orEmpty()
                   val fs = filesDir.listFiles().orEmpty()
                       .filter { it.name.startsWith("book") && it.name.endsWith(".html") }
-                      .sortedByDescending { it.lastModified() }
+                      .sortedWith(compareByDescending<File> { it.name in pinned }.thenByDescending { it.lastModified() })
 
                   if (fs.isEmpty()) {
                       val empty = TextView(this).apply {
@@ -414,11 +439,12 @@ jobs:
                   }
 
                   for (f in fs) {
+                      val isPinned = f.name in pinned
                       val row = LinearLayout(this).apply {
                           orientation = LinearLayout.HORIZONTAL
                           gravity = Gravity.CENTER_VERTICAL
-                          setPadding(dp(14), dp(10), dp(10), dp(10))
-                          background = pillBg(surCol, 16, lineCol)
+                          setPadding(dp(14), dp(10), dp(8), dp(10))
+                          background = pillBg(surCol, 16, if (isPinned) Color.parseColor("#10B981") else lineCol)
                           layoutParams = LinearLayout.LayoutParams(
                               LinearLayout.LayoutParams.MATCH_PARENT,
                               LinearLayout.LayoutParams.WRAP_CONTENT
@@ -431,7 +457,7 @@ jobs:
                           setOnClickListener { open(f) }
                       }
                       val titleTv = TextView(this).apply {
-                          text = readBookTitle(f)
+                          text = (if (isPinned) "📌 " else "") + readBookTitle(f)
                           textSize = 15f
                           setTextColor(fgCol)
                       }
@@ -443,12 +469,27 @@ jobs:
                       infoCol.addView(titleTv)
                       infoCol.addView(sizeTv)
 
+                      val pinBtn = Button(this).apply {
+                          text = if (isPinned) "★" else "☆"
+                          isAllCaps = false
+                          setTextColor(if (isPinned) Color.parseColor("#10B981") else mutCol)
+                          setBackgroundColor(Color.TRANSPARENT)
+                          layoutParams = LinearLayout.LayoutParams(dp(38), dp(38))
+                          setOnClickListener {
+                              val sp = getSharedPreferences("libri_pins", MODE_PRIVATE)
+                              val cur = sp.getStringSet("pinned", emptySet()).orEmpty().toMutableSet()
+                              if (f.name in cur) cur.remove(f.name) else cur.add(f.name)
+                              sp.edit().putStringSet("pinned", cur).apply()
+                              refresh()
+                          }
+                      }
+
                       val delBtn = Button(this).apply {
                           text = "✕"
                           isAllCaps = false
                           setTextColor(Color.parseColor("#EF4444"))
                           setBackgroundColor(Color.TRANSPARENT)
-                          layoutParams = LinearLayout.LayoutParams(dp(40), dp(40))
+                          layoutParams = LinearLayout.LayoutParams(dp(38), dp(38))
                           setOnClickListener {
                               f.delete()
                               refresh()
@@ -456,6 +497,7 @@ jobs:
                       }
 
                       row.addView(infoCol)
+                      row.addView(pinBtn)
                       row.addView(delBtn)
                       list.addView(row)
                   }
@@ -673,10 +715,11 @@ jobs:
                               }
                               if (mergeMode) {
                                   mergedPages += book.pages
-                                  mergedLeaves.append("<section class=\"leaf\" style=\"border-bottom:2px solid var(--ac)\">")
-                                      .append("<h2 class=\"rub\" style=\"margin:0\">").append(esc(book.title)).append("</h2>")
-                                      .append("</section>")
+                                  val vNum = idx + 1
+                                  mergedLeaves.append("<template class=\"vol-tpl\" data-vol=\"$vNum\" data-title=\"")
+                                      .append(esc(book.title)).append("\" data-pages=\"${book.pages}\">")
                                       .append(book.body)
+                                      .append("</template>")
                                   doneCount++
                               } else {
                                   val html = renderBook(id.toString(), book.title, book.author, book.pages, book.body)
@@ -911,16 +954,16 @@ jobs:
           }
           *{box-sizing:border-box}
           body{margin:0;background:var(--bg);color:var(--fg);font-size:var(--fs);line-height:var(--lh);
-            font-family:var(--ff);padding-bottom:68px}
-          .appbar{position:sticky;top:0;z-index:30;display:flex;align-items:center;gap:8px;padding:10px 12px;
-            background:rgba(12,18,15,.84);border-bottom:1px solid var(--line);transition:transform .24s ease}
-          html[data-theme="light"] .appbar{background:rgba(251,250,247,.9)}
+            font-family:var(--ff);padding-bottom:76px}
+          .appbar{position:sticky;top:0;z-index:30;display:flex;align-items:center;gap:6px;padding:10px 10px;
+            background:rgba(12,18,15,.88);border-bottom:1px solid var(--line);transition:transform .24s ease}
+          html[data-theme="light"] .appbar{background:rgba(251,250,247,.92)}
           html[data-theme="glass"] .appbar{background:rgba(12,16,14,.74);backdrop-filter:blur(28px);-webkit-backdrop-filter:blur(28px)}
           .appbar.hide{transform:translateY(-110%)}
-          .appbar .ttl-pill{flex:1;padding:7px 14px;border-radius:99px;background:var(--sur);border:1px solid var(--line);
-            font-size:14px;font-weight:700;color:var(--fg);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-          .ibtn{width:40px;height:40px;border-radius:50%;border:1px solid var(--line);background:var(--sur);color:var(--fg);
-            display:inline-flex;align-items:center;justify-content:center;font-size:16px;cursor:pointer}
+          .appbar .ttl-pill{flex:1;padding:7px 12px;border-radius:99px;background:var(--sur);border:1px solid var(--line);
+            font-size:13px;font-weight:700;color:var(--fg);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;cursor:pointer}
+          .ibtn{width:38px;height:38px;border-radius:50%;border:1px solid var(--line);background:var(--sur);color:var(--fg);
+            display:inline-flex;align-items:center;justify-content:center;font-size:15px;cursor:pointer;flex-shrink:0}
           .ibtn.on{border-color:var(--ac);color:var(--ac)}
           .searchbar{display:none;gap:6px;padding:8px 12px;background:var(--sur);border-bottom:1px solid var(--line);align-items:center}
           .searchbar.open{display:flex}
@@ -928,10 +971,18 @@ jobs:
             background:var(--card);color:var(--fg);font-size:14px;font-family:inherit}
           .searchbar button{padding:7px 12px;border-radius:99px;border:1px solid var(--line);background:var(--card);color:var(--fg);font-size:13px}
           .wrap{max-width:var(--wd);margin:0 auto;padding:14px 12px}
-          .hero{border:1px solid var(--line);border-radius:20px;padding:16px 18px;margin-bottom:16px;background:var(--card)}
+          .hero{border:1px solid var(--line);border-radius:20px;padding:16px 18px;margin-bottom:14px;background:var(--card)}
           .hero h1{margin:0 0 6px;font-size:1.35em;color:var(--ac);line-height:1.45}
           .hero .au{color:var(--fg);font-weight:700;font-size:.92em}
           .hero .me{color:var(--mut);font-size:.75em;margin-top:6px;font-family:system-ui,sans-serif}
+          .resume-ban{display:none;align-items:center;justify-content:space-between;gap:10px;padding:12px 14px;border-radius:18px;
+            background:var(--card);border:1px solid var(--ac);margin-bottom:14px;font-family:system-ui,sans-serif;cursor:pointer}
+          .resume-ban.show{display:flex}
+          .vol-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(145px,1fr));gap:10px;margin-top:10px}
+          .vol-card{border:1px solid var(--line);border-radius:16px;padding:12px;background:var(--card);cursor:pointer;text-align:center}
+          .vol-card:active{border-color:var(--ac)}
+          .vol-card .vn{font-weight:700;color:var(--ac);font-size:15px}
+          .vol-card .vp{font-size:12px;color:var(--mut);font-family:system-ui,sans-serif;margin-top:4px}
           .leaf{border-bottom:1px solid var(--line);padding:12px 4px 18px;margin-bottom:10px}
           .folio{display:inline-block;font-size:11px;font-family:system-ui,sans-serif;color:var(--ac);background:var(--ac-soft);
             border:1px solid rgba(52,211,153,.28);border-radius:99px;padding:2px 10px;margin-bottom:8px;font-weight:700}
@@ -950,8 +1001,8 @@ jobs:
           .drawer{width:min(360px,88vw);height:100%;background:var(--card);border-inline-start:1px solid var(--line);
             padding:18px 16px 28px;overflow-y:auto;font-family:system-ui,sans-serif}
           html[data-theme="glass"] .drawer{background:rgba(18,22,20,.88);backdrop-filter:blur(30px);-webkit-backdrop-filter:blur(30px)}
-          .dr-hd{display:flex;align-items:center;justify-content:space-between;margin-bottom:18px}
-          .dr-hd h3{margin:0;font-size:18px;font-weight:700;color:var(--fg)}
+          .dr-hd{display:flex;align-items:center;justify-content:space-between;margin-bottom:14px;gap:8px}
+          .dr-hd h3{margin:0;font-size:17px;font-weight:700;color:var(--fg)}
           .th-row{display:flex;gap:8px;margin-bottom:18px}
           .th-btn{flex:1;display:flex;align-items:center;justify-content:center;gap:6px;padding:9px 8px;border-radius:99px;
             border:1px solid var(--line);background:var(--sur);color:var(--fg);font-size:13px;font-weight:600;cursor:pointer}
@@ -974,15 +1025,29 @@ jobs:
           .sw:after{content:"";position:absolute;top:3px;left:3px;width:20px;height:20px;border-radius:50%;background:#fff;transition:transform .2s}
           .sw.on:after{transform:translateX(22px)}
           .pill-btn{border:1px solid var(--line);background:var(--sur);color:var(--fg);border-radius:99px;padding:8px 14px;font-size:13px;font-weight:600;cursor:pointer}
-          .bot{position:fixed;bottom:10px;left:50%;transform:translateX(-50%);z-index:25;display:flex;align-items:center;gap:8px;
-            padding:6px 14px;border-radius:99px;background:var(--card);border:1px solid var(--line);font-size:12px;font-family:system-ui,sans-serif;color:var(--mut)}
-          html[data-theme="glass"] .bot{background:rgba(16,22,19,.76);backdrop-filter:blur(24px);-webkit-backdrop-filter:blur(24px)}
+          .list-item{display:flex;align-items:center;gap:8px;padding:10px 12px;border-radius:14px;border:1px solid var(--line);
+            background:var(--sur);margin-bottom:8px}
+          .list-item.pinned{border-color:var(--ac)}
+          .list-item .li-main{flex:1;cursor:pointer}
+          .list-item .li-t{font-size:14px;font-weight:700;color:var(--fg)}
+          .list-item .li-s{font-size:11px;color:var(--mut);margin-top:2px}
+          .sel-bar{position:fixed;left:50%;bottom:16px;transform:translateX(-50%);z-index:80;display:none;gap:6px;padding:6px;
+            border-radius:99px;background:var(--card);border:1px solid var(--ac);box-shadow:0 10px 28px rgba(0,0,0,.5)}
+          .sel-bar.show{display:flex}
+          .sel-bar button{border:0;background:var(--sur);color:var(--fg);padding:8px 12px;border-radius:99px;font-size:12px;font-weight:700;cursor:pointer;white-space:nowrap}
+          .sel-bar button.pr{background:var(--ac);color:#042016}
+          #toast{position:fixed;left:50%;bottom:66px;transform:translateX(-50%);z-index:90;background:var(--pill-on);color:#fff;
+            border:1px solid var(--ac);padding:7px 16px;border-radius:99px;font-size:12px;font-family:system-ui,sans-serif;
+            opacity:0;pointer-events:none;transition:opacity .2s}
+          #toast.show{opacity:1}
           </style></head><body>
           <div class="appbar" id="appbar">
             <button class="ibtn" id="backLib" title="Библиотека">←</button>
-            <div class="ttl-pill">__TITLE__</div>
-            <button class="ibtn" id="btnSearch">🔍</button>
-            <button class="ibtn" id="btnSettings">⚙</button>
+            <div class="ttl-pill" id="ttlBtn">__TITLE__</div>
+            <button class="ibtn" id="btnFav" title="Избранное">☆</button>
+            <button class="ibtn" id="btnHist" title="История">🕘</button>
+            <button class="ibtn" id="btnSearch" title="Поиск">🔍</button>
+            <button class="ibtn" id="btnSettings" title="Настройки">⚙</button>
           </div>
           <div class="searchbar" id="searchbar">
             <input id="q" type="search" placeholder="بحث في الكتاب…">
@@ -990,14 +1055,28 @@ jobs:
             <button id="pv">‹</button><button id="nx">›</button>
           </div>
           <div class="wrap">
-            <div class="hero">
-              <h1>__TITLE__</h1>
-              <div class="au">__AUTHOR__</div>
-              <div class="me">ablibrary.net · __COUNT__ صفحة</div>
+            <div id="homeView">
+              <div class="hero">
+                <h1>__TITLE__</h1>
+                <div class="au">__AUTHOR__</div>
+                <div class="me">ablibrary.net · __COUNT__ صفحة</div>
+              </div>
+              <div class="resume-ban" id="resumeBan">
+                <div><div style="font-weight:700;color:var(--ac);font-size:14px">متابعة القراءة</div>
+                <div id="resumeSub" style="font-size:12px;color:var(--mut)"></div></div>
+                <span style="color:var(--ac);font-weight:700">←</span>
+              </div>
+              <div class="vol-grid" id="volGrid"></div>
             </div>
-            __BODY__
+            <div id="readArea">__BODY__</div>
           </div>
-          <div class="bot"><span>__COUNT__ صفحة</span></div>
+
+          <div class="sel-bar" id="selBar">
+            <button class="pr" id="copyMasdar">نسخ مع المصدر</button>
+            <button id="copyPlain">نسخ</button>
+            <button id="shareMasdar">مشاركة</button>
+          </div>
+          <div id="toast"></div>
 
           <div class="drawer-bg" id="sheetBg">
             <div class="drawer">
@@ -1047,17 +1126,30 @@ jobs:
             </div>
           </div>
 
+          <div class="drawer-bg" id="favBg">
+            <div class="drawer">
+              <div class="dr-hd"><h3>المفضلة والصفحات</h3><button class="pill-btn" id="addFavNow">+ حفظ الحالية</button><button class="ibtn" id="closeFav">✕</button></div>
+              <div id="favList"></div>
+            </div>
+          </div>
+
+          <div class="drawer-bg" id="histBg">
+            <div class="drawer">
+              <div class="dr-hd"><h3>سجل القراءة</h3><button class="pill-btn" id="clearHist">حذف غير المثبت</button><button class="ibtn" id="closeHist">✕</button></div>
+              <div id="histList"></div>
+            </div>
+          </div>
+
           <script>
-          var BID='__BOOK_ID__', K='libri_prefs_v3', PK='libri_pos_'+BID;
+          var BID='__BOOK_ID__', BTITLE='__TITLE__', BAUTH='__AUTHOR__';
+          var K='libri_prefs_v3', PK='libri_pos_'+BID, FK='libri_fav_'+BID, HK='libri_hist_'+BID;
           var D={theme:'auto',fs:20,lh:1.95,wd:740,align:'right',font:'naskh',tash:true};
           var S=Object.assign({},D);
           try{Object.assign(S,JSON.parse(localStorage.getItem(K)||'{}'))}catch(e){}
           function g(i){return document.getElementById(i)}
           function sv(){try{localStorage.setItem(K,JSON.stringify(S))}catch(e){}}
-          function resolveTheme(){
-            if(S.theme==='auto') return matchMedia('(prefers-color-scheme:dark)').matches?'dark':'light';
-            return S.theme;
-          }
+          function toast(m){var t=g('toast');t.textContent=m;t.classList.add('show');setTimeout(function(){t.classList.remove('show')},1700)}
+          function resolveTheme(){if(S.theme==='auto')return matchMedia('(prefers-color-scheme:dark)').matches?'dark':'light';return S.theme}
           function apply(){
             var rt=resolveTheme();
             document.documentElement.setAttribute('data-theme',rt);
@@ -1079,11 +1171,139 @@ jobs:
               window.LibriNative.setThemeColor(bg,rt==='light');
             }
           }
-          var ORIG=[];
-          document.querySelectorAll('.mt,.rub,.bayt span,.ep').forEach(function(el){ORIG.push([el,el.innerHTML])});
-          var DIA=/[\u064B-\u065F\u0670]/g;
-          function applyTash(){ORIG.forEach(function(p){p[0].innerHTML=S.tash?p[1]:p[1].replace(DIA,'')})}
-          g('backLib').onclick=function(){if(window.LibriNative)window.LibriNative.goLibrary()};
+
+          var volTpls=[].slice.call(document.querySelectorAll('.vol-tpl'));
+          var isMultiVol=volTpls.length>0, curVol=isMultiVol?0:1, ORIG=[];
+          function applyTash(){ORIG.forEach(function(p){p[0].innerHTML=S.tash?p[1]:p[1].replace(/[\u064B-\u065F\u0670]/g,'')})}
+          function indexCurrentArea(){
+            ORIG=[];
+            g('readArea').querySelectorAll('.mt,.rub,.bayt span,.ep').forEach(function(el){ORIG.push([el,el.innerHTML])});
+            applyTash();
+          }
+
+          function showHome(){
+            if(isMultiVol){
+              curVol=0;
+              g('readArea').innerHTML='';
+              g('homeView').style.display='block';
+              g('ttlBtn').textContent=BTITLE;
+            }
+            scrollTo(0,0);
+          }
+
+          function openVolume(vNum, scrollYTarget, pageId){
+            var tpl=volTpls.find(function(t){return +t.dataset.vol===+vNum});
+            if(!tpl)return;
+            curVol=+vNum;
+            g('homeView').style.display='none';
+            g('readArea').innerHTML='<div class="hero" style="margin-bottom:10px"><h1>'+tpl.dataset.title+'</h1><div class="me">'+tpl.dataset.pages+' صفحة</div></div>'+tpl.innerHTML;
+            g('ttlBtn').textContent=tpl.dataset.title;
+            indexCurrentArea();
+            buildSearchIndex();
+            recordHistory(curVol, pageId||'p1', tpl.dataset.title);
+            if(pageId){var el=document.getElementById(pageId);if(el)el.scrollIntoView()}
+            else if(scrollYTarget>0) setTimeout(function(){scrollTo(0,scrollYTarget)},50);
+            else scrollTo(0,0);
+          }
+
+          if(isMultiVol){
+            g('readArea').innerHTML='';
+            volTpls.forEach(function(t){
+              var c=document.createElement('div');
+              c.className='vol-card';
+              c.innerHTML='<div class="vn">الجزء '+t.dataset.vol+'</div><div class="vp">'+t.dataset.pages+' صفحة</div>';
+              c.onclick=function(){openVolume(+t.dataset.vol,0,null)};
+              g('volGrid').appendChild(c);
+            });
+          } else {
+            indexCurrentArea();
+          }
+
+          function currentPageLabel(){
+            var leaves=g('readArea').querySelectorAll('.leaf'), mid=innerHeight*0.35, best='p1';
+            for(var i=0;i<leaves.length;i++){
+              var r=leaves[i].getBoundingClientRect();
+              if(r.top<=mid) best=leaves[i].id||best;
+            }
+            return best;
+          }
+
+          function loadArr(k){try{var a=JSON.parse(localStorage.getItem(k)||'[]');return Array.isArray(a)?a:[]}catch(e){return[]}}
+          function saveArr(k,a){try{localStorage.setItem(k,JSON.stringify(a))}catch(e){}}
+
+          function recordHistory(vol, pageId, label){
+            var h=loadArr(HK).filter(function(x){return !(x.vol===vol && x.page===pageId) || x.pinned});
+            var exist=h.find(function(x){return x.vol===vol && x.page===pageId});
+            if(!exist){
+              h.unshift({vol:vol,page:pageId,label:(label||BTITLE)+' · '+pageId.replace('p','ص '),ts:Date.now(),pinned:false});
+              if(h.length>40) h=h.slice(0,40);
+              saveArr(HK,h);
+            }
+          }
+
+          function renderFavs(){
+            var arr=loadArr(FK).sort(function(a,b){return (b.pinned?1:0)-(a.pinned?1:0)||b.ts-a.ts});
+            var box=g('favList'); box.innerHTML='';
+            if(!arr.length){box.innerHTML='<div style="color:var(--mut);font-size:13px">لا توجد مفضلات</div>';return}
+            arr.forEach(function(it,idx){
+              var d=document.createElement('div'); d.className='list-item'+(it.pinned?' pinned':'');
+              d.innerHTML='<div class="li-main"><div class="li-t">'+(it.pinned?'📌 ':'')+it.label+'</div></div>'+
+                '<button class="ibtn" data-act="pin">'+(it.pinned?'★':'☆')+'</button>'+
+                '<button class="ibtn" data-act="del">✕</button>';
+              d.querySelector('.li-main').onclick=function(){
+                g('favBg').classList.remove('open');
+                if(isMultiVol) openVolume(it.vol,0,it.page);
+                else {var e=document.getElementById(it.page);if(e)e.scrollIntoView()}
+              };
+              d.querySelector('[data-act=pin]').onclick=function(){it.pinned=!it.pinned;saveArr(FK,arr);renderFavs()};
+              d.querySelector('[data-act=del]').onclick=function(){arr.splice(idx,1);saveArr(FK,arr);renderFavs()};
+              box.appendChild(d);
+            });
+          }
+
+          function renderHist(){
+            var arr=loadArr(HK).sort(function(a,b){return (b.pinned?1:0)-(a.pinned?1:0)||b.ts-a.ts});
+            var box=g('histList'); box.innerHTML='';
+            if(!arr.length){box.innerHTML='<div style="color:var(--mut);font-size:13px">السجل فارغ</div>';return}
+            arr.forEach(function(it,idx){
+              var d=document.createElement('div'); d.className='list-item'+(it.pinned?' pinned':'');
+              d.innerHTML='<div class="li-main"><div class="li-t">'+(it.pinned?'📌 ':'')+it.label+'</div></div>'+
+                '<button class="ibtn" data-act="pin">'+(it.pinned?'★':'☆')+'</button>'+
+                '<button class="ibtn" data-act="del">✕</button>';
+              d.querySelector('.li-main').onclick=function(){
+                g('histBg').classList.remove('open');
+                if(isMultiVol) openVolume(it.vol,0,it.page);
+                else {var e=document.getElementById(it.page);if(e)e.scrollIntoView()}
+              };
+              d.querySelector('[data-act=pin]').onclick=function(){it.pinned=!it.pinned;saveArr(HK,arr);renderHist()};
+              d.querySelector('[data-act=del]').onclick=function(){arr.splice(idx,1);saveArr(HK,arr);renderHist()};
+              box.appendChild(d);
+            });
+          }
+
+          g('backLib').onclick=function(){
+            if(isMultiVol && curVol>0){showHome()}
+            else if(window.LibriNative){window.LibriNative.goLibrary()}
+          };
+          g('ttlBtn').onclick=function(){if(isMultiVol && curVol>0)showHome()};
+          g('btnFav').onclick=function(){renderFavs();g('favBg').classList.add('open')};
+          g('closeFav').onclick=function(){g('favBg').classList.remove('open')};
+          g('favBg').onclick=function(e){if(e.target===this)this.classList.remove('open')};
+          g('addFavNow').onclick=function(){
+            var p=currentPageLabel(), v=isMultiVol?(curVol||1):1;
+            var lbl=(isMultiVol && curVol>0?('الجزء '+curVol+' · '):'')+p.replace('p','ص ');
+            var arr=loadArr(FK);
+            arr.unshift({vol:v,page:p,label:lbl,ts:Date.now(),pinned:false});
+            saveArr(FK,arr); renderFavs(); toast('تمت الإضافة للمفضلة');
+          };
+          g('btnHist').onclick=function(){renderHist();g('histBg').classList.add('open')};
+          g('closeHist').onclick=function(){g('histBg').classList.remove('open')};
+          g('histBg').onclick=function(e){if(e.target===this)this.classList.remove('open')};
+          g('clearHist').onclick=function(){
+            saveArr(HK,loadArr(HK).filter(function(x){return x.pinned}));
+            renderHist(); toast('تم حذف غير المثبت');
+          };
+
           g('btnSettings').onclick=function(){g('sheetBg').classList.add('open')};
           g('closeSh').onclick=function(){g('sheetBg').classList.remove('open')};
           g('sheetBg').onclick=function(e){if(e.target===this)this.classList.remove('open')};
@@ -1100,32 +1320,82 @@ jobs:
           g('closeNotes').onclick=function(){document.querySelectorAll('.grp').forEach(function(d){d.open=false})};
           g('goP').onclick=function(){var e=document.getElementById('p'+g('jp').value);if(e){e.scrollIntoView({behavior:'smooth'});g('sheetBg').classList.remove('open')}};
 
-          var EL=[].slice.call(document.querySelectorAll('.mt,.rub,.bayt,.ep')),IX=[],H=[],HI=-1;
+          var IX=[],H=[],HI=-1;
           function nz(s){return s.replace(/[\u064B-\u065F\u0670\u0640]/g,'').replace(/[\u0623\u0625\u0622]/g,'\u0627').replace(/\u0649/g,'\u064A')}
-          EL.forEach(function(e){IX.push({e:e,t:nz(e.textContent)})});
+          function buildSearchIndex(){
+            IX=[];
+            [].slice.call(g('readArea').querySelectorAll('.mt,.rub,.bayt,.ep')).forEach(function(e){IX.push({e:e,t:nz(e.textContent)})});
+          }
+          buildSearchIndex();
           function clr(){IX.forEach(function(o){o.e.classList.remove('hit')});H=[];HI=-1;g('nh').textContent=''}
           function goH(i){if(!H.length)return;HI=(i+H.length)%H.length;var e=H[HI].e,d=e.closest('details');if(d)d.open=true;e.scrollIntoView({block:'center'});g('nh').textContent=(HI+1)+'/'+H.length}
           function find(){clr();var q=nz(g('q').value.trim());if(q.length<2)return;IX.forEach(function(o){if(o.t.indexOf(q)>=0){o.e.classList.add('hit');H.push(o)}});g('nh').textContent=H.length?('1/'+H.length):'0';if(H.length)goH(0)}
           var tm=null;g('q').oninput=function(){clearTimeout(tm);tm=setTimeout(find,240)};
           g('nx').onclick=function(){goH(HI+1)};g('pv').onclick=function(){goH(HI-1)};
 
-          var lastY=0, bar=g('appbar');
+          function selectedWithMasdar(withSrc){
+            var sel=window.getSelection();
+            var txt=sel?sel.toString().trim():'';
+            if(!txt)return '';
+            if(!withSrc)return txt;
+            var node=sel.anchorNode; if(node && node.nodeType===3) node=node.parentElement;
+            var leaf=node?node.closest('.leaf'):null;
+            var p=leaf?leaf.id.replace('p','ص '):currentPageLabel().replace('p','ص ');
+            var vTitle=isMultiVol && curVol>0 ? (BTITLE+' — الجزء '+curVol) : BTITLE;
+            return txt+'\n\nالمصدر: '+vTitle+(BAUTH?(' ('+BAUTH+')'):'')+' — '+p;
+          }
+          document.addEventListener('selectionchange',function(){
+            var txt=window.getSelection()?window.getSelection().toString().trim():'';
+            g('selBar').classList.toggle('show',txt.length>0);
+          });
+          g('copyMasdar').onclick=function(){
+            var t=selectedWithMasdar(true);
+            if(t && window.LibriNative){window.LibriNative.copyText(t);toast('تم النسخ مع المصدر');window.getSelection().removeAllRanges()}
+          };
+          g('copyPlain').onclick=function(){
+            var t=selectedWithMasdar(false);
+            if(t && window.LibriNative){window.LibriNative.copyText(t);toast('تم النسخ');window.getSelection().removeAllRanges()}
+          };
+          g('shareMasdar').onclick=function(){
+            var t=selectedWithMasdar(true);
+            if(t && window.LibriNative){window.LibriNative.shareText(t)}
+          };
+
+          var lastY=0, bar=g('appbar'), histTm=null;
           addEventListener('scroll',function(){
             var y=scrollY;
             if(y>90 && y>lastY+18) bar.classList.add('hide');
             else if(y<lastY-14 || y<=60) bar.classList.remove('hide');
             lastY=y;
-            try{localStorage.setItem(PK,String(y))}catch(e){}
+            if(!isMultiVol || curVol>0){
+              try{localStorage.setItem(PK,JSON.stringify({vol:curVol,y:y,p:currentPageLabel()}))}catch(e){}
+              clearTimeout(histTm);
+              histTm=setTimeout(function(){recordHistory(curVol,currentPageLabel(),isMultiVol?('الجزء '+curVol):BTITLE)},1200);
+            }
           },{passive:true});
+
+          try{
+            var lp=JSON.parse(localStorage.getItem(PK)||'null');
+            if(lp && (lp.y>40 || lp.vol>0)){
+              g('resumeBan').classList.add('show');
+              g('resumeSub').textContent=(isMultiVol && lp.vol>0?('الجزء '+lp.vol+' · '):'')+(lp.p?lp.p.replace('p','ص '):'');
+              g('resumeBan').onclick=function(){
+                if(isMultiVol && lp.vol>0) openVolume(lp.vol,lp.y,null);
+                else scrollTo(0,lp.y);
+              };
+            }
+          }catch(e){}
 
           window.appGoBack=function(){
             if(g('sheetBg').classList.contains('open')){g('sheetBg').classList.remove('open');return true}
+            if(g('favBg').classList.contains('open')){g('favBg').classList.remove('open');return true}
+            if(g('histBg').classList.contains('open')){g('histBg').classList.remove('open');return true}
             if(g('searchbar').classList.contains('open')){g('searchbar').classList.remove('open');g('btnSearch').classList.remove('on');return true}
+            if(isMultiVol && curVol>0){showHome();return true}
             return false;
           };
 
-          apply(); applyTash();
-          try{var sy=+localStorage.getItem(PK);if(sy>0)setTimeout(function(){scrollTo(0,sy)},60)}catch(e){}
+          apply();
           </script></body></html>
           RDEOF
       - name: setup keystore
