@@ -2117,7 +2117,53 @@ jobs:
                   dlg.show()
               }
 
+              private fun upgradeBookShellIfNeeded(f: File) {
+                  runCatching {
+                      val tpl = assets.open("reader.html").bufferedReader().readText()
+                      val curVer = Regex("<meta name=\"libri-tpl\" content=\"(\\d+)\">").find(tpl)?.groupValues?.get(1)?.toIntOrNull() ?: 0
+                      if (curVer <= 0) return
+                      val head = f.bufferedReader().use { br ->
+                          val buf = CharArray(2048)
+                          val n = br.read(buf)
+                          if (n > 0) String(buf, 0, n) else ""
+                      }
+                      val fileVer = Regex("<meta name=\"libri-tpl\" content=\"(\\d+)\">").find(head)?.groupValues?.get(1)?.toIntOrNull() ?: 0
+                      if (fileVer >= curVer) return
+
+                      val oldHtml = f.readText()
+                      val startTag = "<div id=\"readArea\">"
+                      val sIdx = oldHtml.indexOf(startTag)
+                      if (sIdx < 0) return
+                      val bodyStart = sIdx + startTag.length
+                      val endMarker = oldHtml.indexOf("<!--LIBRI_END_READ-->", bodyStart)
+                      val endSel = oldHtml.indexOf("<div class=\"sel-bar\"", bodyStart)
+                      val bodyEnd = when {
+                          endMarker >= 0 -> endMarker
+                          endSel >= 0 -> oldHtml.lastIndexOf("</div>", endSel).let { if (it > bodyStart) it else endSel }
+                          else -> return
+                      }
+                      val oldBody = oldHtml.substring(bodyStart, bodyEnd)
+                      val oldBid = Regex("var BID='(.*?)'").find(oldHtml)?.groupValues?.get(1) ?: f.nameWithoutExtension.removePrefix("book")
+                      val oldTitle = Regex("<title>(.*?)</title>").find(oldHtml)?.groupValues?.get(1) ?: f.nameWithoutExtension
+                      val oldAuth = Regex("BAUTH='(.*?)'").find(oldHtml)?.groupValues?.get(1) ?: ""
+                      val oldVol = Regex("BVOL='(.*?)'").find(oldHtml)?.groupValues?.get(1) ?: ""
+                      val oldIds = Regex("<meta name=\"libri-ids\" content=\"(.*?)\"").find(oldHtml)?.groupValues?.get(1)
+                          ?: f.nameWithoutExtension.removePrefix("book").removeSuffix("_all")
+                      val oldCount = Regex("ablibrary\\.net · (\\d+) صفحة").find(oldHtml)?.groupValues?.get(1) ?: "1"
+
+                      val upgraded = tpl.replace("__BOOK_ID__", oldBid)
+                          .replace("__IDS_LABEL__", oldIds)
+                          .replace("__TITLE__", oldTitle)
+                          .replace("__AUTHOR__", oldAuth)
+                          .replace("__VOL_LABEL__", oldVol)
+                          .replace("__COUNT__", oldCount)
+                          .replace("__BODY__", oldBody)
+                      f.writeText(upgraded)
+                  }
+              }
+
               private fun open(f: File, vol: Int = 0, pageId: String? = null, query: String? = null) {
+                  upgradeBookShellIfNeeded(f)
                   if (pageId == null) reopenSearchOnClose = false
                   pendingOpenVol = vol
                   pendingOpenPage = pageId
@@ -2598,6 +2644,7 @@ jobs:
           cat > app/src/main/assets/reader.html <<'RDEOF'
           <!DOCTYPE html><html lang="ar" dir="rtl"><head><meta charset="utf-8">
           <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+          <meta name="libri-tpl" content="__TPL_VER__">
           <meta name="libri-ids" content="__IDS_LABEL__">
           <title>__TITLE__</title><style>
           @font-face{font-family:'LibriBook';src:url('data:font/woff2;base64,__FONT_AMIRI__') format('woff2');font-display:swap}
@@ -3313,7 +3360,7 @@ jobs:
           apply();
           </script></body></html>
           RDEOF
-          python3 -c "import base64,pathlib; p=pathlib.Path('app/src/main/assets/reader.html'); s=p.read_text(); s=s.replace('__FONT_AMIRI__',base64.b64encode(pathlib.Path('app/src/main/assets/fonts/amiri.woff2').read_bytes()).decode()).replace('__FONT_CAIRO__',base64.b64encode(pathlib.Path('app/src/main/assets/fonts/cairo.woff2').read_bytes()).decode()); p.write_text(s)"
+          python3 -c "import base64,os,pathlib; p=pathlib.Path('app/src/main/assets/reader.html'); s=p.read_text(); s=s.replace('__TPL_VER__',os.environ.get('GITHUB_RUN_NUMBER','37')).replace('__FONT_AMIRI__',base64.b64encode(pathlib.Path('app/src/main/assets/fonts/amiri.woff2').read_bytes()).decode()).replace('__FONT_CAIRO__',base64.b64encode(pathlib.Path('app/src/main/assets/fonts/cairo.woff2').read_bytes()).decode()); p.write_text(s)"
       - name: setup keystore
         env:
           KEYSTORE_B64: ${{ secrets.KEYSTORE_B64 }}
