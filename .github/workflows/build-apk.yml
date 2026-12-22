@@ -825,6 +825,17 @@ jobs:
                   }
               }.joinToString("")
 
+              private val wsNormRe = Regex("[\\u00A0\\u1680\\u2000-\\u200A\\u202F\\u205F\\u3000\\s]+")
+              private val spaceBeforePunctRe = Regex(" +([:؛،.؟!\\)\\]»])")
+              private val spaceAfterOpenRe = Regex("([\\(\\[«]) +")
+
+              private fun cleanSpaces(raw: String): String {
+                  var s = wsNormRe.replace(raw, " ").trim()
+                  s = spaceBeforePunctRe.replace(s, "$1")
+                  s = spaceAfterOpenRe.replace(s, "$1")
+                  return s
+              }
+
               private fun bodyHtml(bl: List<Triple<String, String, String>>, p: Int): String {
                   val mt = StringBuilder()
                   val ft = StringBuilder()
@@ -834,7 +845,7 @@ jobs:
                   for ((k, _, t) in bl) {
                       if (k == "matn") continue
                       for (ln in t.split("\n")) {
-                          val s = ln.trim()
+                          val s = cleanSpaces(ln)
                           if (s.isEmpty()) continue
                           val rawNum = fnPat.find(s)?.groupValues?.get(1)
                           val num = rawNum?.let { normDigits(it) }
@@ -848,7 +859,7 @@ jobs:
                   val paraBuf = StringBuilder()
                   fun flushPara() {
                       if (paraBuf.isEmpty()) return
-                      var x = esc(paraBuf.toString().trim())
+                      var x = esc(cleanSpaces(paraBuf.toString()))
                       paraBuf.setLength(0)
                       if (noteNums.isNotEmpty()) {
                           x = Regex("(?:\\(\\s*|\\[\\s*)([\\d\\u0660-\\u0669\\u06F0-\\u06F9]+)(?:\\s*\\)|\\s*\\])").replace(x) {
@@ -862,7 +873,7 @@ jobs:
                   for ((k, g, t) in bl) {
                       if (k != "matn") continue
                       for (ln in t.split("\n")) {
-                          val s = ln.trim()
+                          val s = cleanSpaces(ln)
                           if (s.isEmpty()) { flushPara(); continue }
                           when (g) {
                               "h" -> { flushPara(); mt.append("<h3 class=\"rub\">").append(esc(s)).append("</h3>") }
@@ -870,8 +881,8 @@ jobs:
                                   flushPara()
                                   if (s.contains("*")) {
                                       val hh = s.split("*", limit = 2)
-                                      mt.append("<div class=\"bayt\"><span>").append(esc(hh[0].trim()))
-                                          .append("</span><span>").append(esc(hh[1].trim())).append("</span></div>")
+                                      mt.append("<div class=\"bayt\"><span>").append(esc(cleanSpaces(hh[0])))
+                                          .append("</span><span>").append(esc(cleanSpaces(hh[1]))).append("</span></div>")
                                   } else {
                                       mt.append("<div class=\"bayt one\"><span>").append(esc(s)).append("</span></div>")
                                   }
