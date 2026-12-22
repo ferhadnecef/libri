@@ -138,6 +138,11 @@ jobs:
                 android:name=".DownloadService"
                 android:exported="false"
                 android:foregroundServiceType="dataSync"/>
+              <provider
+                android:name=".BookProvider"
+                android:authorities="app.libri.books"
+                android:exported="false"
+                android:grantUriPermissions="true"/>
             </application>
           </manifest>
           MANEOF
@@ -187,6 +192,14 @@ jobs:
               val appendMode get() = t("Добавить в существующий файл", "Mövcud fayla əlavə et", "إضافة إلى ملف موجود")
               val pickTargetFile get() = t("Выберите файл для добавления", "Əlavə etmək üçün fayl seçin", "اختر ملفاً للإضافة إليه")
               val noFilesToAppend get() = t("Нет сохранённых файлов для добавления", "Əlavə etmək üçün fayl yoxdur", "لا توجد ملفات محفوظة للإضافة إليها")
+              val actShare get() = t("Поделиться", "Paylaş", "مشاركة")
+              val actFav get() = t("Избранное", "Seçilmişlər", "المفضلة")
+              val actDelete get() = t("Удалить", "Sil", "حذف")
+              fun confirmDeletePinned(n: Int) = t(
+                  "Среди выбранных есть избранные книги ($n). Точно удалить?",
+                  "Seçilənlər arasında seçilmiş kitablar var ($n). Silmək istəyirsiniz?",
+                  "من بين المحدد كتب مفضلة ($n). هل تريد الحذف بالتأكيد؟"
+              )
 
               fun searching(q: String) = t("Ищу «$q»…", "«$q» axtarılır…", "جارٍ البحث عن «$q»…")
               fun nothingFound(q: String) = t("Ничего не найдено по «$q»", "«$q» üzrə heç nə tapılmadı", "لم يتم العثور على نتائج لـ «$q»")
@@ -904,6 +917,59 @@ jobs:
           }
           SVCEOF
 
+          cat > app/src/main/java/app/libri/BookProvider.kt <<'BPEOF'
+          package app.libri
+
+          import android.content.ContentProvider
+          import android.content.ContentValues
+          import android.database.Cursor
+          import android.database.MatrixCursor
+          import android.net.Uri
+          import android.os.ParcelFileDescriptor
+          import android.provider.OpenableColumns
+          import java.io.File
+
+          class BookProvider : ContentProvider() {
+              override fun onCreate(): Boolean = true
+              override fun getType(uri: Uri): String = "text/html"
+              override fun insert(uri: Uri, values: ContentValues?): Uri? = null
+              override fun delete(uri: Uri, selection: String?, selectionArgs: Array<out String>?): Int = 0
+              override fun update(uri: Uri, values: ContentValues?, selection: String?, selectionArgs: Array<out String>?): Int = 0
+
+              private fun resolve(uri: Uri): File? {
+                  val ctx = context ?: return null
+                  val name = uri.lastPathSegment ?: return null
+                  val f = File(ctx.filesDir, name)
+                  return if (f.parentFile == ctx.filesDir && f.exists()) f else null
+              }
+
+              override fun query(
+                  uri: Uri,
+                  projection: Array<out String>?,
+                  selection: String?,
+                  selectionArgs: Array<out String>?,
+                  sortOrder: String?
+              ): Cursor? {
+                  val f = resolve(uri) ?: return null
+                  val cols = projection ?: arrayOf(OpenableColumns.DISPLAY_NAME, OpenableColumns.SIZE)
+                  val cur = MatrixCursor(cols, 1)
+                  cur.addRow(cols.map {
+                      when (it) {
+                          OpenableColumns.DISPLAY_NAME -> f.name
+                          OpenableColumns.SIZE -> f.length()
+                          else -> null
+                      }
+                  }.toTypedArray())
+                  return cur
+              }
+
+              override fun openFile(uri: Uri, mode: String): ParcelFileDescriptor? {
+                  val f = resolve(uri) ?: return null
+                  return ParcelFileDescriptor.open(f, ParcelFileDescriptor.MODE_READ_ONLY)
+              }
+          }
+          BPEOF
+
           cat > app/src/main/java/app/libri/MainActivity.kt <<'KTEOF'
           package app.libri
 
@@ -922,6 +988,7 @@ jobs:
           import android.graphics.PixelFormat
           import android.graphics.drawable.Drawable
           import android.graphics.drawable.GradientDrawable
+          import android.net.Uri
           import android.os.Build
           import android.os.Bundle
           import android.text.TextUtils
@@ -960,6 +1027,8 @@ jobs:
               private lateinit var cbMerge: CheckBox
               private lateinit var cbAppend: CheckBox
               private lateinit var list: LinearLayout
+              private lateinit var selectionBar: LinearLayout
+              private val selectedFiles = linkedSetOf<String>()
 
               private fun dp(v: Int): Int = TypedValue.applyDimension(
                   TypedValue.COMPLEX_UNIT_DIP, v.toFloat(), resources.displayMetrics
@@ -1007,7 +1076,7 @@ jobs:
 
                   val panel = LinearLayout(this).apply {
                       orientation = LinearLayout.VERTICAL
-                      setPadding(dp(18), dp(22), dp(18), dp(24))
+                      setPadding(dp(18), dp(22), dp(18), dp(88))
                   }
 
                   val header = TextView(this).apply {
@@ -1187,8 +1256,36 @@ jobs:
                       }, "LibriNative")
                   }
 
+                  selectionBar = LinearLayout(this).apply {
+                      orientation = LinearLayout.HORIZONTAL
+                      gravity = Gravity.CENTER_VERTICAL
+                      setPadding(dp(8), 0, dp(8), 0)
+                      background = pillBg(surCol, 24, emerald)
+                      if (Build.VERSION.SDK_INT >= 21) elevation = dp(8).toFloat()
+                      visibility = View.GONE
+                      layoutParams = FrameLayout.LayoutParams(
+                          FrameLayout.LayoutParams.WRAP_CONTENT,
+                          dp(48),
+                          Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL
+                      ).apply { bottomMargin = dp(18) }
+                  }
+                  fun barBtn(label: String, color: Int, onClick: () -> Unit) = Button(this).apply {
+                      text = label
+                      isAllCaps = false
+                      textSize = 13f
+                      setTextColor(color)
+                      setBackgroundColor(Color.TRANSPARENT)
+                      setPadding(dp(14), 0, dp(14), 0)
+                      layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, dp(48))
+                      setOnClickListener { onClick() }
+                  }
+                  selectionBar.addView(barBtn(L.actShare, fgCol) { shareSelected() })
+                  selectionBar.addView(barBtn("★ " + L.actFav, emerald) { toggleFavSelected() })
+                  selectionBar.addView(barBtn(L.actDelete, Color.parseColor("#EF4444")) { deleteSelected() })
+
                   val root = FrameLayout(this)
                   root.addView(scrollPanel)
+                  root.addView(selectionBar)
                   root.addView(web)
                   setContentView(root)
 
@@ -1258,6 +1355,9 @@ jobs:
                       web.evaluateJavascript("window.appGoBack ? window.appGoBack() : false", ValueCallback<String> { v ->
                           if (v != "true") closeReader()
                       })
+                  } else if (selectedFiles.isNotEmpty()) {
+                      selectedFiles.clear()
+                      refresh()
                   } else {
                       super.onBackPressed()
                   }
@@ -1392,6 +1492,9 @@ jobs:
                   val fs = filesDir.listFiles().orEmpty()
                       .filter { it.name.startsWith("book") && it.name.endsWith(".html") }
                       .sortedWith(compareByDescending<File> { it.name in pinned }.thenByDescending { it.lastModified() })
+                  val existingNames = fs.map { it.name }.toSet()
+                  selectedFiles.retainAll(existingNames)
+                  selectionBar.visibility = if (selectedFiles.isEmpty()) View.GONE else View.VISIBLE
 
                   if (fs.isEmpty()) {
                       val empty = TextView(this).apply {
@@ -1404,26 +1507,39 @@ jobs:
                       return
                   }
 
+                  val selBgCol = if (dark) Color.parseColor("#133326") else Color.parseColor("#D1FAE5")
                   for (f in fs) {
                       val isPinned = f.name in pinned
+                      val isSelected = f.name in selectedFiles
                       val (bookTitle, bookIds) = readBookMeta(f)
                       val row = LinearLayout(this).apply {
-                          orientation = LinearLayout.HORIZONTAL
+                          orientation = LinearLayout.VERTICAL
                           gravity = Gravity.CENTER_VERTICAL
-                          setPadding(dp(16), 0, dp(8), 0)
-                          background = pillBg(surCol, 24, if (isPinned) emerald else lineCol)
+                          setPadding(dp(18), 0, dp(18), 0)
+                          background = when {
+                              isSelected -> pillBg(selBgCol, 24, emerald)
+                              isPinned -> pillBg(surCol, 24, emerald)
+                              else -> pillBg(surCol, 24, lineCol)
+                          }
                           layoutParams = LinearLayout.LayoutParams(
                               LinearLayout.LayoutParams.MATCH_PARENT,
                               dp(56)
                           ).apply { bottomMargin = dp(8) }
+                          setOnClickListener {
+                              if (selectedFiles.isNotEmpty()) {
+                                  if (f.name in selectedFiles) selectedFiles.remove(f.name) else selectedFiles.add(f.name)
+                                  refresh()
+                              } else {
+                                  open(f)
+                              }
+                          }
+                          setOnLongClickListener {
+                              if (f.name in selectedFiles) selectedFiles.remove(f.name) else selectedFiles.add(f.name)
+                              refresh()
+                              true
+                          }
                       }
 
-                      val infoCol = LinearLayout(this).apply {
-                          orientation = LinearLayout.VERTICAL
-                          gravity = Gravity.CENTER_VERTICAL
-                          layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.MATCH_PARENT, 1f)
-                          setOnClickListener { open(f) }
-                      }
                       val titleTv = TextView(this).apply {
                           text = (if (isPinned) "📌 " else "") + bookTitle
                           textSize = 14.5f
@@ -1438,51 +1554,68 @@ jobs:
                           ellipsize = TextUtils.TruncateAt.END
                           setTextColor(mutCol)
                       }
-                      infoCol.addView(titleTv)
-                      infoCol.addView(sizeTv)
-
-                      val pinBtn = Button(this).apply {
-                          text = if (isPinned) "★" else "☆"
-                          isAllCaps = false
-                          setTextColor(if (isPinned) emerald else mutCol)
-                          setBackgroundColor(Color.TRANSPARENT)
-                          layoutParams = LinearLayout.LayoutParams(dp(36), dp(36))
-                          setOnClickListener {
-                              val sp = getSharedPreferences("libri_pins", MODE_PRIVATE)
-                              val cur = sp.getStringSet("pinned", emptySet()).orEmpty().toMutableSet()
-                              if (f.name in cur) cur.remove(f.name) else cur.add(f.name)
-                              sp.edit().putStringSet("pinned", cur).apply()
-                              refresh()
-                          }
-                      }
-
-                      val delBtn = ImageButton(this).apply {
-                          setImageDrawable(trashIcon(Color.parseColor("#EF4444")))
-                          scaleType = ImageView.ScaleType.CENTER
-                          setBackgroundColor(Color.TRANSPARENT)
-                          layoutParams = LinearLayout.LayoutParams(dp(36), dp(36))
-                          setOnClickListener {
-                              if (isPinned) {
-                                  AlertDialog.Builder(this@MainActivity)
-                                      .setTitle(bookTitle)
-                                      .setMessage(L.confirmDeleteMsg)
-                                      .setPositiveButton(L.yes) { _, _ ->
-                                          f.delete()
-                                          refresh()
-                                      }
-                                      .setNegativeButton(L.no, null)
-                                      .show()
-                              } else {
-                                  f.delete()
-                                  refresh()
-                              }
-                          }
-                      }
-
-                      row.addView(infoCol)
-                      row.addView(pinBtn)
-                      row.addView(delBtn)
+                      row.addView(titleTv)
+                      row.addView(sizeTv)
                       list.addView(row)
+                  }
+              }
+
+              private fun shareSelected() {
+                  val uris = ArrayList<Uri>()
+                  for (name in selectedFiles) {
+                      val f = File(filesDir, name)
+                      if (f.exists()) uris.add(Uri.parse("content://app.libri.books/${Uri.encode(name)}"))
+                  }
+                  if (uris.isEmpty()) return
+                  val i = if (uris.size == 1) {
+                      Intent(Intent.ACTION_SEND).apply {
+                          type = "text/html"
+                          putExtra(Intent.EXTRA_STREAM, uris[0])
+                      }
+                  } else {
+                      Intent(Intent.ACTION_SEND_MULTIPLE).apply {
+                          type = "text/html"
+                          putParcelableArrayListExtra(Intent.EXTRA_STREAM, uris)
+                      }
+                  }
+                  i.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                  startActivity(Intent.createChooser(i, L.actShare))
+                  selectedFiles.clear()
+                  refresh()
+              }
+
+              private fun toggleFavSelected() {
+                  val sp = getSharedPreferences("libri_pins", MODE_PRIVATE)
+                  val cur = sp.getStringSet("pinned", emptySet()).orEmpty().toMutableSet()
+                  val allPinned = selectedFiles.all { it in cur }
+                  if (allPinned) cur.removeAll(selectedFiles) else cur.addAll(selectedFiles)
+                  sp.edit().putStringSet("pinned", cur).apply()
+                  selectedFiles.clear()
+                  refresh()
+              }
+
+              private fun deleteSelected() {
+                  val sp = getSharedPreferences("libri_pins", MODE_PRIVATE)
+                  val cur = sp.getStringSet("pinned", emptySet()).orEmpty().toMutableSet()
+                  val pinnedCount = selectedFiles.count { it in cur }
+                  val doDelete = {
+                      for (name in selectedFiles) {
+                          File(filesDir, name).delete()
+                          cur.remove(name)
+                      }
+                      sp.edit().putStringSet("pinned", cur).apply()
+                      selectedFiles.clear()
+                      refresh()
+                  }
+                  if (pinnedCount > 0) {
+                      AlertDialog.Builder(this)
+                          .setTitle(L.actDelete)
+                          .setMessage(L.confirmDeletePinned(pinnedCount))
+                          .setPositiveButton(L.yes) { _, _ -> doDelete() }
+                          .setNegativeButton(L.no, null)
+                          .show()
+                  } else {
+                      doDelete()
                   }
               }
 
