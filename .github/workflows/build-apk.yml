@@ -588,7 +588,8 @@ jobs:
                               mergedPages += book.pages
                               val vNum = baseVolOffset + idx + 1
                               val tpl = StringBuilder("<template class=\"vol-tpl\" data-vol=\"$vNum\" data-bid=\"$id\" data-vnum=\"")
-                                  .append(esc(book.volLabel)).append("\" data-title=\"")
+                                  .append(esc(book.volLabel)).append("\" data-author=\"")
+                                  .append(esc(book.author)).append("\" data-title=\"")
                                   .append(esc(book.title)).append("\" data-pages=\"${book.pages}\">")
                                   .append(book.body)
                                   .append("</template>")
@@ -642,7 +643,7 @@ jobs:
                                   val oldAuth = Regex("BAUTH='(.*?)'").find(oldHtml)?.groupValues?.get(1) ?: ""
                                   val oldBody = Regex("<div id=\"readArea\">([\\s\\S]*?)</div>\\s*<div class=\"sel-bar\"").find(oldHtml)?.groupValues?.get(1) ?: ""
                                   val oldPages = Regex("class=\"leaf\"").findAll(oldBody).count().coerceAtLeast(1)
-                                  val firstTpl = "<template class=\"vol-tpl\" data-vol=\"1\" data-bid=\"${esc(oldBid)}\" data-title=\"${esc(oldTitle)}\" data-pages=\"$oldPages\">$oldBody</template>"
+                                  val firstTpl = "<template class=\"vol-tpl\" data-vol=\"1\" data-bid=\"${esc(oldBid)}\" data-author=\"${esc(oldAuth)}\" data-title=\"${esc(oldTitle)}\" data-pages=\"$oldPages\">$oldBody</template>"
                                   renderBook("merged_$oldBid", oldTitle, oldAuth, oldPages + mergedPages, firstTpl + newTpls, combinedIds)
                               }
                               targetFile.writeText(updatedHtml)
@@ -794,18 +795,27 @@ jobs:
               private fun esc(s: String) = s.replace("&", "&amp;")
                   .replace("<", "&lt;").replace(">", "&gt;")
 
+              private fun normDigits(s: String): String = s.map { ch ->
+                  when (ch) {
+                      in '\u0660'..'\u0669' -> ('0' + (ch - '\u0660'))
+                      in '\u06F0'..'\u06F9' -> ('0' + (ch - '\u06F0'))
+                      else -> ch
+                  }
+              }.joinToString("")
+
               private fun bodyHtml(bl: List<Triple<String, String, String>>, p: Int): String {
                   val mt = StringBuilder()
                   val ft = StringBuilder()
                   val noteNums = mutableSetOf<String>()
                   val seenIds = mutableSetOf<String>()
-                  val fnPat = Regex("^\\(?(\\d+)\\)?(?:\\s*[-–:.\\)]\\s*|\\s+).*")
+                  val fnPat = Regex("^(?:\\(\\s*|\\[\\s*)?([\\d\\u0660-\\u0669\\u06F0-\\u06F9]+)(?:\\s*\\)|\\s*\\])?(?:\\s*[-–:.]\\s*|\\s+).*")
                   for ((k, _, t) in bl) {
                       if (k == "matn") continue
                       for (ln in t.split("\n")) {
                           val s = ln.trim()
                           if (s.isEmpty()) continue
-                          val num = fnPat.find(s)?.groupValues?.get(1)
+                          val rawNum = fnPat.find(s)?.groupValues?.get(1)
+                          val num = rawNum?.let { normDigits(it) }
                           val idAttr = if (num != null && seenIds.add(num)) {
                               noteNums.add(num)
                               " id=\"f$p-$num\""
@@ -830,9 +840,10 @@ jobs:
                               else -> {
                                   var x = esc(s)
                                   if (noteNums.isNotEmpty()) {
-                                      x = Regex("\\(\\s*(\\d+)\\s*\\)").replace(x) {
-                                          val num = it.groupValues[1]
-                                          if (num in noteNums) "<a class=\"mk\" href=\"#f$p-$num\">($num)</a>" else it.value
+                                      x = Regex("(?:\\(\\s*|\\[\\s*)([\\d\\u0660-\\u0669\\u06F0-\\u06F9]+)(?:\\s*\\)|\\s*\\])").replace(x) {
+                                          val raw = it.groupValues[1]
+                                          val num = normDigits(raw)
+                                          if (num in noteNums) "<a class=\"mk\" href=\"#f$p-$num\">(${raw})</a>" else it.value
                                       }
                                   }
                                   mt.append("<p class=\"mt\">").append(x).append("</p>")
@@ -3135,9 +3146,11 @@ jobs:
             var pLabel=(leaf && leaf.dataset && leaf.dataset.plabel) ? leaf.dataset.plabel : pNum;
             var p='ص '+pLabel;
             var tpl=(isMultiVol && curVol>0) ? volTpls.find(function(t){return +t.dataset.vol===curVol}) : null;
+            var bookName=(tpl && tpl.dataset.title) ? tpl.dataset.title : BTITLE;
+            var bookAuth=(tpl && tpl.dataset.author!==undefined && tpl.dataset.author!=='') ? tpl.dataset.author : BAUTH;
             var vLbl=(tpl && tpl.dataset.vnum) ? tpl.dataset.vnum : (BVOL ? BVOL : (isMultiVol && curVol>0 ? ('الجزء '+curVol) : ''));
-            var vTitle=vLbl ? (BTITLE+' — '+vLbl) : BTITLE;
-            var out=txt+'\n\nالمصدر: '+vTitle+(BAUTH?(' ('+BAUTH+')'):'')+' — '+p;
+            var vTitle=(vLbl && bookName.indexOf(vLbl)<0) ? (bookName+' — '+vLbl) : bookName;
+            var out=txt+'\n\nالمصدر: '+vTitle+(bookAuth?(' ('+bookAuth+')'):'')+' — '+p;
             if(withLink){
               var bid=(tpl && tpl.dataset.bid) ? tpl.dataset.bid : (/^\d+$/.test(BID) ? BID : '');
               if(bid){
