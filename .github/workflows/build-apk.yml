@@ -180,6 +180,10 @@ jobs:
               val resume get() = t("Продолжить", "Davam et", "استئناف")
               val notifChannel get() = t("Загрузка книг", "Kitabların yüklənməsi", "تنزيل الكتب")
               val netFail get() = t("сбой сети", "şəbəkə xətası", "فشل الشبكة")
+              val confirmDeleteMsg get() = t("Хочешь удалить?", "Silmək istəyirsən?", "هل تريد الحذف؟")
+              val yes get() = t("Да", "Bəli", "نعم")
+              val no get() = t("Нет", "Xeyr", "لا")
+              val kb get() = t("КБ", "KB", "ك.ب")
 
               fun searching(q: String) = t("Ищу «$q»…", "«$q» axtarılır…", "جارٍ البحث عن «$q»…")
               fun nothingFound(q: String) = t("Ничего не найдено по «$q»", "«$q» üzrə heç nə tapılmadı", "لم يتم العثور على نتائج لـ «$q»")
@@ -521,7 +525,7 @@ jobs:
                               doneIds.add(id)
                               savePending("")
                           } else {
-                              val html = renderBook(id.toString(), book.title, book.author, book.pages, book.body)
+                              val html = renderBook(id.toString(), book.title, book.author, book.pages, book.body, id.toString())
                               val f = File(filesDir, "book$id.html")
                               f.writeText(html)
                               saveToPublicDownloads(exportFolder, book.title, html)
@@ -538,7 +542,7 @@ jobs:
                       } else {
                           if (mergeMode && doneIds.isNotEmpty() && tmpFile.exists()) {
                               val fullTitle = "$mergedTitle (${doneIds.size})"
-                              val html = renderBook("merged_${ids.first()}", fullTitle, mergedAuthor, mergedPages, tmpFile.readText())
+                              val html = renderBook("merged_${ids.first()}", fullTitle, mergedAuthor, mergedPages, tmpFile.readText(), formatIdsLabel(doneIds.toList()))
                               val f = File(filesDir, "book${ids.first()}_all.html")
                               f.writeText(html)
                               saveToPublicDownloads(exportFolder, "$mergedTitle 1-${doneIds.size}", html)
@@ -736,9 +740,18 @@ jobs:
 
               private data class BookData(val title: String, val author: String, val pages: Int, val body: String)
 
-              private fun renderBook(bookId: String, title: String, author: String, total: Int, body: String): String {
+              private fun formatIdsLabel(ids: List<Int>): String {
+                  if (ids.isEmpty()) return ""
+                  if (ids.size == 1) return ids[0].toString()
+                  val sorted = ids.sorted()
+                  val isRange = sorted.zipWithNext().all { (a, b) -> b == a + 1 }
+                  return if (isRange) "${sorted.first()}-${sorted.last()}" else ids.joinToString(", ")
+              }
+
+              private fun renderBook(bookId: String, title: String, author: String, total: Int, body: String, idsLabel: String = bookId): String {
                   val tpl = assets.open("reader.html").bufferedReader().readText()
                   return tpl.replace("__BOOK_ID__", bookId)
+                      .replace("__IDS_LABEL__", esc(idsLabel))
                       .replace("__TITLE__", esc(title))
                       .replace("__AUTHOR__", esc(author))
                       .replace("__COUNT__", total.toString())
@@ -852,10 +865,16 @@ jobs:
           import android.content.Intent
           import android.content.pm.PackageManager
           import android.content.res.Configuration
+          import android.graphics.Canvas
           import android.graphics.Color
+          import android.graphics.ColorFilter
+          import android.graphics.Paint
+          import android.graphics.PixelFormat
+          import android.graphics.drawable.Drawable
           import android.graphics.drawable.GradientDrawable
           import android.os.Build
           import android.os.Bundle
+          import android.text.TextUtils
           import android.util.TypedValue
           import android.view.Gravity
           import android.view.View
@@ -869,6 +888,8 @@ jobs:
           import android.widget.CheckBox
           import android.widget.EditText
           import android.widget.FrameLayout
+          import android.widget.ImageButton
+          import android.widget.ImageView
           import android.widget.LinearLayout
           import android.widget.ProgressBar
           import android.widget.ScrollView
@@ -955,15 +976,16 @@ jobs:
                       hint = L.hint
                       setHintTextColor(mutCol)
                       setTextColor(fgCol)
-                      minLines = 2
-                      maxLines = 4
-                      setPadding(dp(16), dp(12), dp(16), dp(12))
-                      background = pillBg(surCol, 18, lineCol)
+                      isSingleLine = true
+                      gravity = Gravity.CENTER_VERTICAL
+                      setPadding(dp(18), 0, dp(18), 0)
+                      background = pillBg(surCol, 24, lineCol)
+                      layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, dp(48))
                   }
 
                   val btnRow = LinearLayout(this).apply {
                       orientation = LinearLayout.HORIZONTAL
-                      setPadding(0, dp(10), 0, dp(8))
+                      setPadding(0, dp(8), 0, dp(8))
                   }
                   btnDownload = Button(this).apply {
                       text = L.download
@@ -971,7 +993,7 @@ jobs:
                       setTextColor(Color.parseColor("#042016"))
                       textSize = 15f
                       background = pillBg(emerald, 24)
-                      layoutParams = LinearLayout.LayoutParams(0, dp(46), 1f)
+                      layoutParams = LinearLayout.LayoutParams(0, dp(48), 1f)
                   }
                   val btnSearchBook = Button(this).apply {
                       text = "🔍"
@@ -979,7 +1001,7 @@ jobs:
                       textSize = 16f
                       setTextColor(fgCol)
                       background = pillBg(surCol, 24, lineCol)
-                      layoutParams = LinearLayout.LayoutParams(dp(46), dp(46)).apply { marginStart = dp(8) }
+                      layoutParams = LinearLayout.LayoutParams(dp(48), dp(48)).apply { marginStart = dp(8) }
                   }
                   btnCancel = Button(this).apply {
                       text = L.cancel
@@ -988,7 +1010,7 @@ jobs:
                       background = pillBg(surCol, 24, lineCol)
                       visibility = View.GONE
                       layoutParams = LinearLayout.LayoutParams(
-                          LinearLayout.LayoutParams.WRAP_CONTENT, dp(46)
+                          LinearLayout.LayoutParams.WRAP_CONTENT, dp(48)
                       ).apply { marginStart = dp(8) }
                   }
                   btnRow.addView(btnDownload)
@@ -999,7 +1021,11 @@ jobs:
                       text = L.merge
                       setTextColor(fgCol)
                       textSize = 14f
-                      setPadding(0, dp(2), 0, dp(4))
+                      setPadding(dp(12), 0, dp(16), 0)
+                      background = pillBg(surCol, 24, lineCol)
+                      layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, dp(48)).apply {
+                          bottomMargin = dp(4)
+                      }
                   }
 
                   progress = ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal).apply {
@@ -1172,17 +1198,51 @@ jobs:
                   }
               }
 
-              private fun readBookTitle(f: File): String {
+              private fun readBookMeta(f: File): Pair<String, String> {
+                  val fallbackId = f.nameWithoutExtension.removePrefix("book").removeSuffix("_all")
                   return runCatching {
                       f.bufferedReader().use { br ->
                           val chunk = CharArray(2048)
                           val n = br.read(chunk)
                           if (n > 0) {
                               val s = String(chunk, 0, n)
-                              Regex("<title>(.*?)</title>").find(s)?.groupValues?.get(1)?.trim()
-                          } else null
+                              val title = Regex("<title>(.*?)</title>").find(s)?.groupValues?.get(1)?.trim()
+                                  ?.takeIf { it.isNotBlank() } ?: fallbackId
+                              val ids = Regex("<meta name=\"libri-ids\" content=\"(.*?)\"").find(s)?.groupValues?.get(1)?.trim()
+                                  ?.takeIf { it.isNotBlank() } ?: fallbackId
+                              Pair(title, ids)
+                          } else Pair(fallbackId, fallbackId)
                       }
-                  }.getOrNull()?.takeIf { it.isNotBlank() } ?: f.nameWithoutExtension
+                  }.getOrNull() ?: Pair(fallbackId, fallbackId)
+              }
+
+              private fun trashIcon(color: Int): Drawable = object : Drawable() {
+                  private val p = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                      this.color = color
+                      style = Paint.Style.STROKE
+                      strokeWidth = dp(1).toFloat().coerceAtLeast(2.2f)
+                      strokeCap = Paint.Cap.ROUND
+                      strokeJoin = Paint.Join.ROUND
+                  }
+                  override fun getIntrinsicWidth(): Int = dp(16)
+                  override fun getIntrinsicHeight(): Int = dp(16)
+                  override fun draw(c: Canvas) {
+                      val w = bounds.width().toFloat()
+                      val h = bounds.height().toFloat()
+                      val l = bounds.left.toFloat()
+                      val t = bounds.top.toFloat()
+                      c.drawLine(l + w * 0.15f, t + h * 0.25f, l + w * 0.85f, t + h * 0.25f, p)
+                      c.drawLine(l + w * 0.36f, t + h * 0.12f, l + w * 0.64f, t + h * 0.12f, p)
+                      c.drawLine(l + w * 0.36f, t + h * 0.12f, l + w * 0.32f, t + h * 0.25f, p)
+                      c.drawLine(l + w * 0.64f, t + h * 0.12f, l + w * 0.68f, t + h * 0.25f, p)
+                      c.drawRect(l + w * 0.24f, t + h * 0.25f, l + w * 0.76f, t + h * 0.88f, p)
+                      c.drawLine(l + w * 0.42f, t + h * 0.42f, l + w * 0.42f, t + h * 0.72f, p)
+                      c.drawLine(l + w * 0.58f, t + h * 0.42f, l + w * 0.58f, t + h * 0.72f, p)
+                  }
+                  override fun setAlpha(alpha: Int) { p.alpha = alpha }
+                  override fun setColorFilter(cf: ColorFilter?) { p.colorFilter = cf }
+                  @Suppress("DEPRECATION")
+                  override fun getOpacity(): Int = PixelFormat.TRANSLUCENT
               }
 
               private fun refresh() {
@@ -1281,30 +1341,36 @@ jobs:
 
                   for (f in fs) {
                       val isPinned = f.name in pinned
+                      val (bookTitle, bookIds) = readBookMeta(f)
                       val row = LinearLayout(this).apply {
                           orientation = LinearLayout.HORIZONTAL
                           gravity = Gravity.CENTER_VERTICAL
-                          setPadding(dp(14), dp(10), dp(8), dp(10))
-                          background = pillBg(surCol, 16, if (isPinned) Color.parseColor("#10B981") else lineCol)
+                          setPadding(dp(16), 0, dp(8), 0)
+                          background = pillBg(surCol, 24, if (isPinned) emerald else lineCol)
                           layoutParams = LinearLayout.LayoutParams(
                               LinearLayout.LayoutParams.MATCH_PARENT,
-                              LinearLayout.LayoutParams.WRAP_CONTENT
+                              dp(56)
                           ).apply { bottomMargin = dp(8) }
                       }
 
                       val infoCol = LinearLayout(this).apply {
                           orientation = LinearLayout.VERTICAL
-                          layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
+                          gravity = Gravity.CENTER_VERTICAL
+                          layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.MATCH_PARENT, 1f)
                           setOnClickListener { open(f) }
                       }
                       val titleTv = TextView(this).apply {
-                          text = (if (isPinned) "📌 " else "") + readBookTitle(f)
-                          textSize = 15f
+                          text = (if (isPinned) "📌 " else "") + bookTitle
+                          textSize = 14.5f
+                          setSingleLine(true)
+                          ellipsize = TextUtils.TruncateAt.END
                           setTextColor(fgCol)
                       }
                       val sizeTv = TextView(this).apply {
-                          text = "${f.nameWithoutExtension} · ${f.length() / 1024} КБ"
-                          textSize = 12f
+                          text = "$bookIds · ${f.length() / 1024} ${L.kb}"
+                          textSize = 11.5f
+                          setSingleLine(true)
+                          ellipsize = TextUtils.TruncateAt.END
                           setTextColor(mutCol)
                       }
                       infoCol.addView(titleTv)
@@ -1313,9 +1379,9 @@ jobs:
                       val pinBtn = Button(this).apply {
                           text = if (isPinned) "★" else "☆"
                           isAllCaps = false
-                          setTextColor(if (isPinned) Color.parseColor("#10B981") else mutCol)
+                          setTextColor(if (isPinned) emerald else mutCol)
                           setBackgroundColor(Color.TRANSPARENT)
-                          layoutParams = LinearLayout.LayoutParams(dp(38), dp(38))
+                          layoutParams = LinearLayout.LayoutParams(dp(36), dp(36))
                           setOnClickListener {
                               val sp = getSharedPreferences("libri_pins", MODE_PRIVATE)
                               val cur = sp.getStringSet("pinned", emptySet()).orEmpty().toMutableSet()
@@ -1325,15 +1391,26 @@ jobs:
                           }
                       }
 
-                      val delBtn = Button(this).apply {
-                          text = "✕"
-                          isAllCaps = false
-                          setTextColor(Color.parseColor("#EF4444"))
+                      val delBtn = ImageButton(this).apply {
+                          setImageDrawable(trashIcon(Color.parseColor("#EF4444")))
+                          scaleType = ImageView.ScaleType.CENTER
                           setBackgroundColor(Color.TRANSPARENT)
-                          layoutParams = LinearLayout.LayoutParams(dp(38), dp(38))
+                          layoutParams = LinearLayout.LayoutParams(dp(36), dp(36))
                           setOnClickListener {
-                              f.delete()
-                              refresh()
+                              if (isPinned) {
+                                  AlertDialog.Builder(this@MainActivity)
+                                      .setTitle(bookTitle)
+                                      .setMessage(L.confirmDeleteMsg)
+                                      .setPositiveButton(L.yes) { _, _ ->
+                                          f.delete()
+                                          refresh()
+                                      }
+                                      .setNegativeButton(L.no, null)
+                                      .show()
+                              } else {
+                                  f.delete()
+                                  refresh()
+                              }
                           }
                       }
 
@@ -1549,6 +1626,7 @@ jobs:
           cat > app/src/main/assets/reader.html <<'RDEOF'
           <!DOCTYPE html><html lang="ar" dir="rtl"><head><meta charset="utf-8">
           <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+          <meta name="libri-ids" content="__IDS_LABEL__">
           <title>__TITLE__</title><style>
           @font-face{font-family:'LibriBook';src:url('data:font/woff2;base64,__FONT_AMIRI__') format('woff2');font-display:swap}
           @font-face{font-family:'LibriSimple';src:url('data:font/woff2;base64,__FONT_CAIRO__') format('woff2');font-display:swap}
@@ -1697,7 +1775,7 @@ jobs:
             <button class="pr" id="copyMasdar">نسخ مع المصدر</button>
             <button id="copyPlain">نسخ</button>
             <button id="shareMasdar">مشاركة</button>
-            <button id="shareLink">مشاركة + رابط</button>
+            <button id="shareLink">مشاركة مع الرابط</button>
           </div>
           <div id="toast"></div>
 
