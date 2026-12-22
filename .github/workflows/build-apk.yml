@@ -142,6 +142,7 @@ jobs:
           import android.webkit.WebView
           import android.webkit.WebViewClient
           import android.widget.Button
+          import android.widget.CheckBox
           import android.widget.EditText
           import android.widget.FrameLayout
           import android.widget.LinearLayout
@@ -164,6 +165,7 @@ jobs:
               private lateinit var input: EditText
               private lateinit var btnDownload: Button
               private lateinit var btnCancel: Button
+              private lateinit var cbMerge: CheckBox
               private lateinit var list: LinearLayout
               private val cancelFlag = AtomicBoolean(false)
               private var isDownloading = false
@@ -265,6 +267,13 @@ jobs:
                   btnRow.addView(btnDownload)
                   btnRow.addView(btnCancel)
 
+                  cbMerge = CheckBox(this).apply {
+                      text = "Объединить в один файл"
+                      setTextColor(fgCol)
+                      textSize = 14f
+                      setPadding(0, dp(2), 0, dp(4))
+                  }
+
                   progress = ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal).apply {
                       max = 100
                       visibility = View.GONE
@@ -293,6 +302,7 @@ jobs:
                   panel.addView(sub)
                   panel.addView(input)
                   panel.addView(btnRow)
+                  panel.addView(cbMerge)
                   panel.addView(progress)
                   panel.addView(status)
                   panel.addView(listTitle)
@@ -496,20 +506,47 @@ jobs:
                   } else {
                       "Очередь из ${ids.size} книг…"
                   }
+                  val mergeMode = cbMerge.isChecked && ids.size > 1
                   Thread {
                       var lastSaved: File? = null
                       var doneCount = 0
+                      val mergedLeaves = StringBuilder()
+                      var mergedTitle = ""
+                      var mergedAuthor = ""
+                      var mergedPages = 0
                       try {
                           for ((idx, id) in ids.withIndex()) {
                               if (cancelFlag.get()) break
                               val prefix = if (ids.size > 1) "[${idx + 1}/${ids.size}] " else ""
-                              val html = buildBook(id, prefix)
-                              if (cancelFlag.get() || html.isEmpty()) break
-                              val f = File(filesDir, "book$id.html")
+                              val book = fetchBookData(id, prefix)
+                              if (cancelFlag.get() || book.body.isEmpty()) break
+                              if (mergeMode) {
+                                  if (mergedTitle.isEmpty()) {
+                                      mergedTitle = book.title.replace(Regex("\\s*Vol\\.\\s*\\d+.*$"), "").trim()
+                                          .ifEmpty { book.title }
+                                      mergedAuthor = book.author
+                                  }
+                                  mergedPages += book.pages
+                                  mergedLeaves.append("<section class=\"leaf\" style=\"border-bottom:2px solid var(--ac)\">")
+                                      .append("<h2 class=\"rub\" style=\"margin:0\">").append(esc(book.title)).append("</h2>")
+                                      .append("</section>")
+                                      .append(book.body)
+                                  doneCount++
+                              } else {
+                                  val html = renderBook(id.toString(), book.title, book.author, book.pages, book.body)
+                                  val f = File(filesDir, "book$id.html")
+                                  f.writeText(html)
+                                  lastSaved = f
+                                  doneCount++
+                                  runOnUiThread { refresh() }
+                              }
+                          }
+                          if (mergeMode && doneCount > 0) {
+                              val fullTitle = "$mergedTitle ($doneCount т.)"
+                              val html = renderBook("merged_${ids.first()}", fullTitle, mergedAuthor, mergedPages, mergedLeaves.toString())
+                              val f = File(filesDir, "book${ids.first()}_all.html")
                               f.writeText(html)
                               lastSaved = f
-                              doneCount++
-                              runOnUiThread { refresh() }
                           }
                           runOnUiThread {
                               if (cancelFlag.get()) {
@@ -519,11 +556,16 @@ jobs:
                               }
                               finishDownloadUi()
                               refresh()
-                              if (ids.size == 1 && lastSaved != null && !cancelFlag.get()) {
+                              if ((ids.size == 1 || mergeMode) && lastSaved != null && !cancelFlag.get()) {
                                   open(lastSaved)
                               }
                           }
                       } catch (e: Exception) {
+                          if (mergeMode && doneCount > 0) {
+                              val fullTitle = "$mergedTitle ($doneCount т.)"
+                              val html = renderBook("merged_${ids.first()}", fullTitle, mergedAuthor, mergedPages, mergedLeaves.toString())
+                              File(filesDir, "book${ids.first()}_all.html").writeText(html)
+                          }
                           runOnUiThread {
                               status.text = "Ошибка (скачано $doneCount): " + (e.message ?: "сбой сети")
                               finishDownloadUi()
@@ -644,7 +686,18 @@ jobs:
                   return mt.toString()
               }
 
-              private fun buildBook(id: Int, prefix: String = ""): String {
+              private data class BookData(val title: String, val author: String, val pages: Int, val body: String)
+
+              private fun renderBook(bookId: String, title: String, author: String, total: Int, body: String): String {
+                  val tpl = assets.open("reader.html").bufferedReader().readText()
+                  return tpl.replace("__BOOK_ID__", bookId)
+                      .replace("__TITLE__", esc(title))
+                      .replace("__AUTHOR__", esc(author))
+                      .replace("__COUNT__", total.toString())
+                      .replace("__BODY__", body)
+              }
+
+              private fun fetchBookData(id: Int, prefix: String = ""): BookData {
                   val first = fetch("https://ablibrary.net/book_content/b/$id/1?lang=en")
                   val d0 = Jsoup.parse(first)
                   val rawTitle = d0.selectFirst("meta[property=og:title]")?.attr("content")
@@ -661,7 +714,7 @@ jobs:
                       ?.groupValues?.get(1)?.toInt() ?: 1
                   val leaves = StringBuilder()
                   for (p in 1..total) {
-                      if (cancelFlag.get()) return ""
+                      if (cancelFlag.get()) return BookData(title, author, 0, "")
                       val pct = ((p * 100) / total.coerceAtLeast(1)).coerceIn(0, 100)
                       runOnUiThread {
                           progress.progress = pct
@@ -676,12 +729,7 @@ jobs:
                       }
                       Thread.sleep(150)
                   }
-                  val tpl = assets.open("reader.html").bufferedReader().readText()
-                  return tpl.replace("__BOOK_ID__", id.toString())
-                      .replace("__TITLE__", esc(title))
-                      .replace("__AUTHOR__", esc(author))
-                      .replace("__COUNT__", total.toString())
-                      .replace("__BODY__", leaves.toString())
+                  return BookData(title, author, total, leaves.toString())
               }
           }
           KTEOF
