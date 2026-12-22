@@ -128,6 +128,7 @@ jobs:
           package app.libri
 
           import android.app.Activity
+          import android.app.AlertDialog
           import android.content.res.Configuration
           import android.graphics.Color
           import android.graphics.drawable.GradientDrawable
@@ -153,6 +154,7 @@ jobs:
           import java.net.HttpURLConnection
           import java.net.URL
           import java.util.concurrent.atomic.AtomicBoolean
+          import org.json.JSONObject
           import org.jsoup.Jsoup
           import org.jsoup.nodes.Document
           import org.jsoup.nodes.Element
@@ -489,12 +491,110 @@ jobs:
                   return result.toList()
               }
 
+              private data class VolumeInfo(val id: Int, val volumeNumber: Int, val title: String)
+
+              private fun postJson(url: String, body: JSONObject): JSONObject {
+                  val c = (URL(url).openConnection() as HttpURLConnection).apply {
+                      requestMethod = "POST"
+                      connectTimeout = 15000
+                      readTimeout = 15000
+                      doOutput = true
+                      setRequestProperty("Content-Type", "application/json")
+                      setRequestProperty("x-language-id", "ar")
+                      setRequestProperty("User-Agent", "Mozilla/5.0 (Linux; Android 13) AppleWebKit/537.36 Chrome/120 Mobile")
+                  }
+                  return try {
+                      c.outputStream.use { it.write(body.toString().toByteArray(Charsets.UTF_8)) }
+                      val raw = c.inputStream.bufferedReader().use { it.readText() }
+                      JSONObject(raw)
+                  } finally {
+                      c.disconnect()
+                  }
+              }
+
+              private fun findBookVolumes(bookId: Int): Pair<String, List<VolumeInfo>>? {
+                  return runCatching {
+                      val det = postJson(
+                          "https://grpc.ablibrary.net/ablibrary.services.book_service.BookService/Details",
+                          JSONObject().put("id", bookId.toString())
+                      )
+                      val book = det.getJSONObject("book")
+                      val title = book.optString("title", "").trim()
+                      if (title.isEmpty()) return null
+                      val contribs = book.optJSONArray("contributors")
+                      val authorId = if (contribs != null && contribs.length() > 0) {
+                          contribs.getJSONObject(0).optString("contributorId", "")
+                      } else ""
+
+                      val listRes = postJson(
+                          "https://grpc.ablibrary.net/ablibrary.services.book_service.BookService/List",
+                          JSONObject()
+                              .put("query", title)
+                              .put("pagination", JSONObject().put("page", 1).put("perPage", 100))
+                      )
+                      val arr = listRes.optJSONArray("books") ?: return null
+                      val vols = mutableListOf<VolumeInfo>()
+                      for (i in 0 until arr.length()) {
+                          val b = arr.getJSONObject(i)
+                          if (b.optString("title", "").trim() != title) continue
+                          if (authorId.isNotEmpty()) {
+                              val bc = b.optJSONArray("contributors")
+                              val baid = if (bc != null && bc.length() > 0) {
+                                  bc.getJSONObject(0).optString("contributorId", "")
+                              } else ""
+                              if (baid.isNotEmpty() && baid != authorId) continue
+                          }
+                          val vid = b.optString("id", "").toIntOrNull() ?: continue
+                          val vnum = b.optInt("volumeNumber", 0)
+                          vols.add(VolumeInfo(vid, vnum, title))
+                      }
+                      val sorted = vols.distinctBy { it.id }.sortedWith(compareBy({ it.volumeNumber }, { it.id }))
+                      if (sorted.size > 1) Pair(title, sorted) else null
+                  }.getOrNull()
+              }
+
               private fun go() {
                   val ids = parseBookIds(input.text.toString())
                   if (ids.isEmpty()) {
                       status.text = "Не понял ссылку, номер или диапазон"
                       return
                   }
+                  if (ids.size == 1) {
+                      val singleId = ids[0]
+                      isDownloading = true
+                      btnDownload.isEnabled = false
+                      status.text = "Проверяю другие тома книги $singleId…"
+                      Thread {
+                          val found = findBookVolumes(singleId)
+                          runOnUiThread {
+                              if (found != null) {
+                                  val (bookTitle, vols) = found
+                                  AlertDialog.Builder(this)
+                                      .setTitle(bookTitle)
+                                      .setMessage("Найдено томов: ${vols.size}.\nСкачать все тома по очереди или только этот том?")
+                                      .setPositiveButton("Все тома (${vols.size})") { _, _ ->
+                                          startQueueDownload(vols.map { it.id })
+                                      }
+                                      .setNegativeButton("Только этот") { _, _ ->
+                                          startQueueDownload(listOf(singleId))
+                                      }
+                                      .setOnCancelListener {
+                                          isDownloading = false
+                                          btnDownload.isEnabled = true
+                                          status.text = "Отменено"
+                                      }
+                                      .show()
+                              } else {
+                                  startQueueDownload(listOf(singleId))
+                              }
+                          }
+                      }.start()
+                  } else {
+                      startQueueDownload(ids)
+                  }
+              }
+
+              private fun startQueueDownload(ids: List<Int>) {
                   cancelFlag.set(false)
                   isDownloading = true
                   btnDownload.isEnabled = false
@@ -504,7 +604,7 @@ jobs:
                   status.text = if (ids.size == 1) {
                       "Получаю оглавление книги ${ids[0]}…"
                   } else {
-                      "Очередь из ${ids.size} книг…"
+                      "Очередь из ${ids.size} томов…"
                   }
                   val mergeMode = cbMerge.isChecked && ids.size > 1
                   Thread {
