@@ -184,6 +184,9 @@ jobs:
               val yes get() = t("Да", "Bəli", "نعم")
               val no get() = t("Нет", "Xeyr", "لا")
               val kb get() = t("КБ", "KB", "ك.ب")
+              val appendMode get() = t("Добавить в существующий файл", "Mövcud fayla əlavə et", "إضافة إلى ملف موجود")
+              val pickTargetFile get() = t("Выберите файл для добавления", "Əlavə etmək üçün fayl seçin", "اختر ملفاً للإضافة إليه")
+              val noFilesToAppend get() = t("Нет сохранённых файлов для добавления", "Əlavə etmək üçün fayl yoxdur", "لا توجد ملفات محفوظة للإضافة إليها")
 
               fun searching(q: String) = t("Ищу «$q»…", "«$q» axtarılır…", "جارٍ البحث عن «$q»…")
               fun nothingFound(q: String) = t("Ничего не найдено по «$q»", "«$q» üzrə heç nə tapılmadı", "لم يتم العثور على نتائج لـ «$q»")
@@ -257,6 +260,7 @@ jobs:
                   private const val ACTION_CANCEL = "app.libri.ACTION_CANCEL"
                   private const val EXTRA_IDS = "ids"
                   private const val EXTRA_MERGE = "merge"
+                  private const val EXTRA_APPEND_PATH = "append_path"
                   private const val PENDING_JSON = "pending_download.json"
                   private const val PENDING_TMP = "pending_merged.tmp"
 
@@ -266,11 +270,12 @@ jobs:
                   @Volatile var listener: ((Boolean, Int, String, File?) -> Unit)? = null
                   private val cancelFlag = AtomicBoolean(false)
 
-                  fun start(ctx: Context, ids: List<Int>, merge: Boolean) {
+                  fun start(ctx: Context, ids: List<Int>, merge: Boolean, appendPath: String? = null) {
                       val i = Intent(ctx, DownloadService::class.java).apply {
                           action = ACTION_START
                           putExtra(EXTRA_IDS, ids.toIntArray())
                           putExtra(EXTRA_MERGE, merge)
+                          if (appendPath != null) putExtra(EXTRA_APPEND_PATH, appendPath)
                       }
                       if (Build.VERSION.SDK_INT >= 26) {
                           ctx.startForegroundService(i)
@@ -314,6 +319,7 @@ jobs:
                   val isResume = intent?.action == ACTION_RESUME
                   var ids = intent?.getIntArrayExtra(EXTRA_IDS)?.toList().orEmpty()
                   var merge = intent?.getBooleanExtra(EXTRA_MERGE, false) ?: false
+                  var appendPath = intent?.getStringExtra(EXTRA_APPEND_PATH)
                   if (isResume) {
                       val pf = File(filesDir, PENDING_JSON)
                       if (!pf.exists()) {
@@ -325,6 +331,7 @@ jobs:
                           val arr = jo.getJSONArray("ids")
                           ids = (0 until arr.length()).map { arr.getInt(it) }
                           merge = jo.optBoolean("merge", false)
+                          appendPath = jo.optString("appendPath", "").ifEmpty { null }
                       }
                   }
                   if (ids.isEmpty()) {
@@ -352,7 +359,7 @@ jobs:
                   }
                   listener?.invoke(true, 0, lastStatus, null)
 
-                  worker = Thread { runDownload(ids, merge, isResume) }.also { it.start() }
+                  worker = Thread { runDownload(ids, merge, isResume, appendPath) }.also { it.start() }
                   return START_NOT_STICKY
               }
 
@@ -454,7 +461,7 @@ jobs:
                   nm.notify(DONE_NOTIF_ID, notif)
               }
 
-              private fun runDownload(ids: List<Int>, mergeMode: Boolean, isResume: Boolean) {
+              private fun runDownload(ids: List<Int>, mergeMode: Boolean, isResume: Boolean, appendPath: String?) {
                   var lastSaved: File? = null
                   val doneIds = linkedSetOf<Int>()
                   val tmpFile = File(filesDir, PENDING_TMP)
@@ -465,6 +472,15 @@ jobs:
                   var exportFolder = "Libri"
                   var finalMsg = ""
                   var openFile: File? = null
+                  val effectiveMerge = mergeMode || appendPath != null
+                  val baseVolOffset = if (appendPath != null) {
+                      runCatching {
+                          val t = File(appendPath).readText()
+                          if (t.contains("class=\"vol-tpl\"")) {
+                              Regex("data-vol=\"(\\d+)\"").findAll(t).mapNotNull { it.groupValues[1].toIntOrNull() }.maxOrNull() ?: 1
+                          } else 1
+                      }.getOrDefault(1)
+                  } else 0
 
                   if (isResume && pendingFile.exists()) {
                       runCatching {
@@ -488,6 +504,7 @@ jobs:
                               put("ids", JSONArray(ids))
                               put("doneIds", JSONArray(doneIds.toList()))
                               put("merge", mergeMode)
+                              if (appendPath != null) put("appendPath", appendPath)
                               put("title", mergedTitle)
                               put("author", mergedAuthor)
                               put("mergedPages", mergedPages)
@@ -513,9 +530,9 @@ jobs:
                               mergedAuthor = book.author
                               exportFolder = if (ids.size > 1) "$baseTitle 1-${ids.size}" else book.title
                           }
-                          if (mergeMode) {
+                          if (effectiveMerge) {
                               mergedPages += book.pages
-                              val vNum = idx + 1
+                              val vNum = baseVolOffset + idx + 1
                               val tpl = StringBuilder("<template class=\"vol-tpl\" data-vol=\"$vNum\" data-bid=\"$id\" data-title=\"")
                                   .append(esc(book.title)).append("\" data-pages=\"${book.pages}\">")
                                   .append(book.body)
@@ -540,7 +557,40 @@ jobs:
                           tmpFile.delete()
                           finalMsg = L.cancelledCount(doneIds.size, ids.size)
                       } else {
-                          if (mergeMode && doneIds.isNotEmpty() && tmpFile.exists()) {
+                          if (appendPath != null && doneIds.isNotEmpty() && tmpFile.exists()) {
+                              val targetFile = File(appendPath)
+                              val newTpls = tmpFile.readText()
+                              val newIdsStr = formatIdsLabel(doneIds.toList())
+                              val oldHtml = targetFile.readText()
+                              val oldTitle = Regex("<title>(.*?)</title>").find(oldHtml)?.groupValues?.get(1)?.trim() ?: targetFile.nameWithoutExtension
+                              val oldIds = Regex("<meta name=\"libri-ids\" content=\"(.*?)\"").find(oldHtml)?.groupValues?.get(1)?.trim()
+                                  ?: targetFile.nameWithoutExtension.removePrefix("book").removeSuffix("_all")
+                              val combinedIds = "$oldIds, $newIdsStr"
+                              val updatedHtml = if (oldHtml.contains("class=\"vol-tpl\"")) {
+                                  var u = if (oldHtml.contains("<!--LIBRI_END_READ-->")) {
+                                      oldHtml.replace("<!--LIBRI_END_READ-->", newTpls + "<!--LIBRI_END_READ-->")
+                                  } else {
+                                      oldHtml.replaceFirst(Regex("</div>\\s*<div class=\"sel-bar\""), "$newTpls</div><div class=\"sel-bar\"")
+                                  }
+                                  u = if (u.contains("<meta name=\"libri-ids\"")) {
+                                      u.replaceFirst(Regex("<meta name=\"libri-ids\" content=\".*?\">"), "<meta name=\"libri-ids\" content=\"${esc(combinedIds)}\">")
+                                  } else {
+                                      u.replace("<title>", "<meta name=\"libri-ids\" content=\"${esc(combinedIds)}\"><title>")
+                                  }
+                                  u
+                              } else {
+                                  val oldBid = Regex("var BID='(.*?)'").find(oldHtml)?.groupValues?.get(1) ?: oldIds
+                                  val oldAuth = Regex("BAUTH='(.*?)'").find(oldHtml)?.groupValues?.get(1) ?: ""
+                                  val oldBody = Regex("<div id=\"readArea\">([\\s\\S]*?)</div>\\s*<div class=\"sel-bar\"").find(oldHtml)?.groupValues?.get(1) ?: ""
+                                  val oldPages = Regex("class=\"leaf\"").findAll(oldBody).count().coerceAtLeast(1)
+                                  val firstTpl = "<template class=\"vol-tpl\" data-vol=\"1\" data-bid=\"${esc(oldBid)}\" data-title=\"${esc(oldTitle)}\" data-pages=\"$oldPages\">$oldBody</template>"
+                                  renderBook("merged_$oldBid", oldTitle, oldAuth, oldPages + mergedPages, firstTpl + newTpls, combinedIds)
+                              }
+                              targetFile.writeText(updatedHtml)
+                              saveToPublicDownloads(oldTitle, oldTitle, updatedHtml)
+                              exportFolder = oldTitle
+                              lastSaved = targetFile
+                          } else if (mergeMode && doneIds.isNotEmpty() && tmpFile.exists()) {
                               val fullTitle = "$mergedTitle (${doneIds.size})"
                               val html = renderBook("merged_${ids.first()}", fullTitle, mergedAuthor, mergedPages, tmpFile.readText(), formatIdsLabel(doneIds.toList()))
                               val f = File(filesDir, "book${ids.first()}_all.html")
@@ -550,12 +600,12 @@ jobs:
                           }
                           pendingFile.delete()
                           tmpFile.delete()
-                          finalMsg = if (ids.size == 1) {
+                          finalMsg = if (ids.size == 1 && appendPath == null) {
                               L.savedSingle(exportFolder)
                           } else {
                               L.savedMulti(doneIds.size, ids.size, exportFolder)
                           }
-                          if ((ids.size == 1 || mergeMode) && lastSaved != null) {
+                          if ((ids.size == 1 || effectiveMerge) && lastSaved != null) {
                               openFile = lastSaved
                           }
                       }
@@ -908,6 +958,7 @@ jobs:
               private lateinit var btnDownload: Button
               private lateinit var btnCancel: Button
               private lateinit var cbMerge: CheckBox
+              private lateinit var cbAppend: CheckBox
               private lateinit var list: LinearLayout
 
               private fun dp(v: Int): Int = TypedValue.applyDimension(
@@ -1024,9 +1075,22 @@ jobs:
                       setPadding(dp(12), 0, dp(16), 0)
                       background = pillBg(surCol, 24, lineCol)
                       layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, dp(48)).apply {
+                          bottomMargin = dp(8)
+                      }
+                  }
+
+                  cbAppend = CheckBox(this).apply {
+                      text = L.appendMode
+                      setTextColor(fgCol)
+                      textSize = 14f
+                      setPadding(dp(12), 0, dp(16), 0)
+                      background = pillBg(surCol, 24, lineCol)
+                      layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, dp(48)).apply {
                           bottomMargin = dp(4)
                       }
                   }
+                  cbMerge.setOnCheckedChangeListener { _, checked -> if (checked) cbAppend.isChecked = false }
+                  cbAppend.setOnCheckedChangeListener { _, checked -> if (checked) cbMerge.isChecked = false }
 
                   progress = ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal).apply {
                       max = 100
@@ -1057,6 +1121,7 @@ jobs:
                   panel.addView(input)
                   panel.addView(btnRow)
                   panel.addView(cbMerge)
+                  panel.addView(cbAppend)
                   panel.addView(progress)
                   panel.addView(status)
                   panel.addView(listTitle)
@@ -1612,6 +1677,33 @@ jobs:
               }
 
               private fun startQueueDownload(ids: List<Int>) {
+                  if (cbAppend.isChecked) {
+                      val existing = filesDir.listFiles().orEmpty()
+                          .filter { it.name.startsWith("book") && it.name.endsWith(".html") }
+                          .sortedByDescending { it.lastModified() }
+                      if (existing.isEmpty()) {
+                          btnDownload.isEnabled = true
+                          status.text = L.noFilesToAppend
+                          return
+                      }
+                      val labels = existing.map { f ->
+                          val (ttl, fids) = readBookMeta(f)
+                          "$ttl ($fids)"
+                      }.toTypedArray()
+                      AlertDialog.Builder(this)
+                          .setTitle(L.pickTargetFile)
+                          .setItems(labels) { _, which ->
+                              val target = existing[which]
+                              applyDownloadState(true, 0, if (ids.size == 1) L.preparing else L.queueOf(ids.size))
+                              DownloadService.start(this, ids, false, target.absolutePath)
+                          }
+                          .setOnCancelListener {
+                              btnDownload.isEnabled = true
+                              status.text = L.cancelled
+                          }
+                          .show()
+                      return
+                  }
                   val mergeMode = cbMerge.isChecked && ids.size > 1
                   applyDownloadState(true, 0, if (ids.size == 1) L.preparing else L.queueOf(ids.size))
                   DownloadService.start(this, ids, mergeMode)
@@ -1768,7 +1860,7 @@ jobs:
               </div>
               <div class="vol-grid" id="volGrid"></div>
             </div>
-            <div id="readArea">__BODY__</div>
+            <div id="readArea">__BODY__<!--LIBRI_END_READ--></div>
           </div>
 
           <div class="sel-bar" id="selBar">
