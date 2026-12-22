@@ -234,6 +234,7 @@ jobs:
               val backupLbl get() = t("Резервная копия (ZIP)", "Ehtiyat nüsxə (ZIP)", "النسخ الاحتياطي (ZIP)")
               val backupExport get() = t("Экспорт ZIP", "ZIP ixrac", "تصدير ZIP")
               val backupRestore get() = t("Восстановить", "Bərpa et", "استعادة")
+              val keepScreenLbl get() = t("Не выключать экран", "Ekranı açıq saxla", "إبقاء الشاشة مضاءة")
               fun addedToQueue(n: Int) = t("Добавлено в очередь ($n)", "Növbəyə əlavə edildi ($n)", "تمت الإضافة إلى قائمة الانتظار ($n)")
               val backupEmpty get() = t("Нет книг для копирования", "Köçürmək üçün kitab yoxdur", "لا توجد كتب للنسخ")
               val backupBusy get() = t("Создаю ZIP-архив…", "ZIP arxivi hazırlanır…", "جارٍ إنشاء ملف ZIP…")
@@ -1246,6 +1247,17 @@ jobs:
               private fun uiFs(): Float =
                   getSharedPreferences("libri_ui", MODE_PRIVATE).getInt("fs", 15).coerceIn(12, 22).toFloat()
 
+              private fun uiKeepScreenOn(): Boolean =
+                  getSharedPreferences("libri_ui", MODE_PRIVATE).getBoolean("keep_screen_on", true)
+
+              private fun syncKeepScreenOn(downloading: Boolean = DownloadService.isRunning) {
+                  if (uiKeepScreenOn() || downloading) {
+                      window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+                  } else {
+                      window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+                  }
+              }
+
               private fun effectiveDark(): Boolean = when (uiTheme()) {
                   "amoled", "glass" -> true
                   else -> isDarkMode()
@@ -1253,6 +1265,7 @@ jobs:
 
               override fun onCreate(b: Bundle?) {
                   super.onCreate(b)
+                  syncKeepScreenOn()
                   val themeMode = uiTheme()
                   val dark = effectiveDark()
                   val fs = uiFs()
@@ -1707,15 +1720,14 @@ jobs:
               }
 
               private fun applyDownloadState(running: Boolean, pct: Int, text: String) {
+                  syncKeepScreenOn(running)
                   if (running) {
-                      window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
                       btnDownload.isEnabled = false
                       btnCancel.visibility = View.VISIBLE
                       progress.visibility = View.VISIBLE
                       progress.progress = pct
                       if (text.isNotEmpty()) status.text = text
                   } else {
-                      window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
                       btnDownload.isEnabled = true
                       btnCancel.visibility = View.GONE
                       progress.visibility = View.GONE
@@ -2738,11 +2750,28 @@ jobs:
                   bkRow.addView(bRestore)
                   box.addView(bkRow)
 
+                  val cbKeepScreen = CheckBox(this).apply {
+                      text = L.keepScreenLbl
+                      isChecked = uiKeepScreenOn()
+                      setTextColor(fgCol)
+                      textSize = 14f
+                      setPadding(dp(12), 0, dp(16), 0)
+                      background = pillBg(surCol, 20, lineCol)
+                      layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, dp(40)).apply {
+                          topMargin = dp(14)
+                      }
+                  }
+                  box.addView(cbKeepScreen)
+
                   dlgRef = AlertDialog.Builder(this)
                       .setTitle(L.settingsTitle)
                       .setView(box)
                       .setPositiveButton(L.save) { _, _ ->
-                          sp.edit().putString("theme", curTheme).putInt("fs", curFs).apply()
+                          sp.edit()
+                              .putString("theme", curTheme)
+                              .putInt("fs", curFs)
+                              .putBoolean("keep_screen_on", cbKeepScreen.isChecked)
+                              .apply()
                           recreate()
                       }
                       .setNegativeButton(L.cancel, null)
