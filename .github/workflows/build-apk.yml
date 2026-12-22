@@ -966,6 +966,8 @@ jobs:
                       settings.javaScriptEnabled = true
                       settings.domStorageEnabled = true
                       settings.allowFileAccess = true
+                      @Suppress("DEPRECATION")
+                      settings.allowFileAccessFromFileURLs = true
                       settings.allowContentAccess = true
                       settings.userAgentString = settings.userAgentString +
                           (if (dark) " AppThemeDark" else " AppThemeLight")
@@ -1391,13 +1393,19 @@ jobs:
           }
           KTEOF
 
+          mkdir -p app/src/main/assets/fonts
+          curl -fsSL -o app/src/main/assets/fonts/amiri.woff2 "https://cdn.jsdelivr.net/npm/@fontsource/amiri@5.0.8/files/amiri-arabic-400-normal.woff2"
+          curl -fsSL -o app/src/main/assets/fonts/cairo.woff2 "https://cdn.jsdelivr.net/npm/@fontsource/cairo@5.0.8/files/cairo-arabic-400-normal.woff2"
+
           cat > app/src/main/assets/reader.html <<'RDEOF'
           <!DOCTYPE html><html lang="ar" dir="rtl"><head><meta charset="utf-8">
           <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
           <title>__TITLE__</title><style>
+          @font-face{font-family:'LibriBook';src:url('file:///android_asset/fonts/amiri.woff2') format('woff2');font-display:swap}
+          @font-face{font-family:'LibriSimple';src:url('file:///android_asset/fonts/cairo.woff2') format('woff2');font-display:swap}
           :root{
             --fs:20px;--lh:1.95;--wd:740px;--align:right;
-            --ff:"Amiri","Noto Naskh Arabic","Scheherazade New",serif;
+            --ff:'LibriBook','Amiri','Noto Naskh Arabic',serif;
             --bg:#fbfaf7;--fg:#1d1d1b;--mut:#6b6a63;--ac:#10b981;--ac-soft:rgba(16,185,129,.12);
             --line:#dcd8cc;--sur:#f2efe7;--card:#ffffff;--pill-on:#111827;--hl:#fde68a;
           }
@@ -1620,7 +1628,7 @@ jobs:
             document.documentElement.style.setProperty('--lh',S.lh);
             document.documentElement.style.setProperty('--wd',+S.wd>=980?'100%':S.wd+'px');
             document.documentElement.style.setProperty('--align',S.align);
-            var ff=S.font==='system'?'system-ui,sans-serif':(S.font==='simple'?'Tahoma,Arial,sans-serif':'"Amiri","Noto Naskh Arabic","Scheherazade New",serif');
+            var ff=S.font==='system'?'system-ui,sans-serif':(S.font==='simple'?"'LibriSimple','Cairo','Noto Sans Arabic',sans-serif":"'LibriBook','Amiri','Noto Naskh Arabic',serif");
             document.documentElement.style.setProperty('--ff',ff);
             g('vfs').textContent=S.fs; g('vfsLbl').textContent='px '+S.fs;
             g('vlh').textContent=(+S.lh).toFixed(2); g('slh').value=S.lh;
