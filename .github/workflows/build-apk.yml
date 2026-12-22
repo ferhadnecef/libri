@@ -1975,6 +1975,68 @@ jobs:
                   }.getOrNull()
               }
 
+              private fun showCapsuleDialog(
+                  title: String,
+                  rows: List<Pair<String, String>>,
+                  onCancel: (() -> Unit)? = null,
+                  onPick: (Int) -> Unit
+              ) {
+                  val dark = isDarkMode()
+                  val surCol = if (dark) Color.parseColor("#0F1512") else Color.parseColor("#FFFFFF")
+                  val fgCol = if (dark) Color.parseColor("#ECFDF5") else Color.parseColor("#1D1D1B")
+                  val lineCol = if (dark) Color.parseColor("#1E2D26") else Color.parseColor("#DCD8CC")
+                  val emerald = Color.parseColor("#10B981")
+
+                  val box = LinearLayout(this).apply {
+                      orientation = LinearLayout.VERTICAL
+                      setPadding(dp(14), dp(10), dp(14), dp(6))
+                  }
+                  val sv = ScrollView(this).apply { addView(box) }
+                  val dlg = AlertDialog.Builder(this)
+                      .setTitle(title)
+                      .setView(sv)
+                      .setNegativeButton(L.cancel) { _, _ -> onCancel?.invoke() }
+                      .apply { if (onCancel != null) setOnCancelListener { onCancel() } }
+                      .create()
+
+                  for ((idx, pair) in rows.withIndex()) {
+                      val card = LinearLayout(this).apply {
+                          orientation = LinearLayout.VERTICAL
+                          setPadding(dp(16), dp(11), dp(16), dp(11))
+                          background = pillBg(surCol, 22, lineCol)
+                          layoutParams = LinearLayout.LayoutParams(
+                              LinearLayout.LayoutParams.MATCH_PARENT,
+                              LinearLayout.LayoutParams.WRAP_CONTENT
+                          ).apply { bottomMargin = dp(8) }
+                          setOnClickListener {
+                              dlg.dismiss()
+                              onPick(idx)
+                          }
+                      }
+                      val topTv = TextView(this).apply {
+                          text = pair.first
+                          textSize = 15f
+                          maxLines = 2
+                          ellipsize = TextUtils.TruncateAt.END
+                          setTextColor(fgCol)
+                      }
+                      card.addView(topTv)
+                      if (pair.second.isNotEmpty()) {
+                          val subTv = TextView(this).apply {
+                              text = pair.second
+                              textSize = 12.5f
+                              setSingleLine(true)
+                              ellipsize = TextUtils.TruncateAt.END
+                              setTextColor(emerald)
+                              setPadding(0, dp(3), 0, 0)
+                          }
+                          card.addView(subTv)
+                      }
+                      box.addView(card)
+                  }
+                  dlg.show()
+              }
+
               private fun searchBooks(query: String) {
                   status.text = L.searching(query)
                   Thread {
@@ -2012,15 +2074,15 @@ jobs:
                               status.text = L.nothingFound(query)
                               return@runOnUiThread
                           }
-                          val labels = items.map { it.third }.toTypedArray()
-                          AlertDialog.Builder(this)
-                              .setTitle(L.searchTitle(items.size))
-                              .setItems(labels) { _, which ->
-                                  val picked = items[which]
-                                  input.setText("https://ablibrary.net/books/${picked.first}")
-                                  status.text = L.selectedBook(picked.second)
-                              }
-                              .show()
+                          val rows = items.map { item ->
+                              val parts = item.third.split("\n", limit = 2)
+                              Pair(parts.getOrNull(0) ?: item.second, parts.getOrNull(1) ?: "")
+                          }
+                          showCapsuleDialog(L.searchTitle(items.size), rows) { which ->
+                              val picked = items[which]
+                              input.setText("https://ablibrary.net/books/${picked.first}")
+                              status.text = L.selectedBook(picked.second)
+                          }
                       }
                   }.start()
               }
@@ -2079,22 +2141,19 @@ jobs:
                           status.text = L.noFilesToAppend
                           return
                       }
-                      val labels = existing.map { f ->
-                          val (ttl, fids) = readBookMeta(f)
-                          "$ttl ($fids)"
-                      }.toTypedArray()
-                      AlertDialog.Builder(this)
-                          .setTitle(L.pickTargetFile)
-                          .setItems(labels) { _, which ->
-                              val target = existing[which]
-                              applyDownloadState(true, 0, if (ids.size == 1) L.preparing else L.queueOf(ids.size))
-                              DownloadService.start(this, ids, false, target.absolutePath)
-                          }
-                          .setOnCancelListener {
+                      val rows = existing.map { f -> readBookMeta(f) }
+                      showCapsuleDialog(
+                          L.pickTargetFile,
+                          rows,
+                          onCancel = {
                               btnDownload.isEnabled = true
                               status.text = L.cancelled
                           }
-                          .show()
+                      ) { which ->
+                          val target = existing[which]
+                          applyDownloadState(true, 0, if (ids.size == 1) L.preparing else L.queueOf(ids.size))
+                          DownloadService.start(this, ids, false, target.absolutePath)
+                      }
                       return
                   }
                   val mergeMode = cbMerge.isChecked && ids.size > 1
