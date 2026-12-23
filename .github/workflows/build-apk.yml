@@ -3133,14 +3133,19 @@ jobs:
             background:var(--card);border:1px solid var(--ac);margin-bottom:14px;font-family:system-ui,sans-serif;cursor:pointer}
           .resume-ban.show{display:flex}
           .vol-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(145px,1fr));gap:10px;margin-top:10px}
-          .vol-card{border:1px solid var(--line);border-radius:16px;padding:12px;background:var(--card);cursor:pointer;text-align:center}
+          .vol-card{border:1px solid var(--line);border-radius:16px;padding:12px;background:var(--card);cursor:pointer;text-align:center;user-select:none;-webkit-user-select:none;transition:transform .12s,opacity .12s,border-color .15s}
           .vol-card:active{border-color:var(--ac)}
+          .vol-card.drag-slot{opacity:.22;border:1.5px dashed var(--ac)}
           .vol-card .vn{font-weight:700;color:var(--ac);font-size:15px}
           .vol-card .vp{font-size:12px;color:var(--mut);font-family:system-ui,sans-serif;margin-top:4px}
-          .vol-tools{display:none;align-items:center;justify-content:flex-end;gap:8px;margin:8px 0 2px}
+          .vol-drag-ghost{position:fixed;z-index:95;pointer-events:none;border:1.5px solid var(--ac);border-radius:16px;padding:12px;background:var(--card);text-align:center;box-shadow:0 14px 32px rgba(0,0,0,.5);transform:scale(1.04);opacity:.96}
+          .vol-drag-ghost .vn{font-weight:700;color:var(--ac);font-size:15px}
+          .vol-drag-ghost .vp{font-size:12px;color:var(--mut);font-family:system-ui,sans-serif;margin-top:4px}
+          .vol-tools{display:none;align-items:center;gap:8px;margin:8px 0 2px}
           .vol-tools.show{display:flex}
-          .vol-mv{display:flex;justify-content:center;gap:6px;margin-top:8px}
-          .vol-mv button{border:1px solid var(--line);background:var(--sur);color:var(--fg);border-radius:99px;padding:4px 10px;font-size:12px;font-weight:700;cursor:pointer}
+          .vol-srch{flex:1;min-width:0;border:1px solid var(--line);background:var(--sur);color:var(--fg);border-radius:99px;padding:8px 14px;font-size:13px;outline:none;font-family:system-ui,sans-serif}
+          .vol-srch:focus{border-color:var(--ac)}
+          .vol-tools .pill-btn{flex-shrink:0;white-space:nowrap}
           .leaf{border-bottom:1px solid var(--line);padding:12px 4px 18px;margin-bottom:10px}
           .folio{display:inline-block;font-size:11px;font-family:system-ui,sans-serif;color:var(--ac);background:var(--ac-soft);
             border:1px solid rgba(52,211,153,.28);border-radius:99px;padding:2px 10px;margin-bottom:8px;font-weight:700}
@@ -3235,6 +3240,7 @@ jobs:
                 <span style="color:var(--ac);font-weight:700">←</span>
               </div>
               <div class="vol-tools" id="volTools">
+                <input class="vol-srch" id="volSearch" type="search" placeholder="بحث بالعنوان أو المؤلف…">
                 <button class="pill-btn" id="sortResetBtn" style="display:none">↺ إعادة</button>
                 <button class="pill-btn" id="sortModeBtn">⇅ ترتيب</button>
               </div>
@@ -3428,7 +3434,10 @@ jobs:
           }
 
           var ORIG_VOL_TPLS=volTpls.slice();
-          var ORDK='libri_order_'+BID, sortMode=false;
+          var ORDK='libri_order_'+BID, sortMode=false, volQuery='';
+          function normAr(s){
+            return (s||'').toLowerCase().replace(/[\u064B-\u065F\u0670\u0640]/g,'').replace(/[أإآ]/g,'ا').replace(/ة/g,'ه').replace(/ى/g,'ي');
+          }
           function applySavedOrder(){
             if(!isMultiVol)return;
             var saved=[];try{saved=JSON.parse(localStorage.getItem(ORDK)||'[]')}catch(e){}
@@ -3443,39 +3452,116 @@ jobs:
           function saveOrder(){
             try{localStorage.setItem(ORDK,JSON.stringify(volTpls.map(function(t){return +t.dataset.vol})))}catch(e){}
           }
+          var dragState=null, justDragged=false, scrollRaf=0;
+          function stopAutoScroll(){if(scrollRaf){cancelAnimationFrame(scrollRaf);scrollRaf=0}}
+          function endDrag(commit){
+            stopAutoScroll();
+            if(!dragState)return;
+            clearTimeout(dragState.timer);
+            if(dragState.ghost&&dragState.ghost.parentNode)dragState.ghost.parentNode.removeChild(dragState.ghost);
+            if(dragState.card)dragState.card.classList.remove('drag-slot');
+            if(dragState.active){
+              justDragged=true;setTimeout(function(){justDragged=false},140);
+              if(commit){
+                var grid=g('volGrid');
+                var newOrder=[];
+                [].slice.call(grid.children).forEach(function(el){
+                  var idx=+el.dataset.vidx;
+                  if(!isNaN(idx)&&volTpls[idx])newOrder.push(volTpls[idx]);
+                });
+                if(newOrder.length===volTpls.length){
+                  volTpls=newOrder;
+                  saveOrder();
+                }
+              }
+            }
+            dragState=null;
+          }
+          function updateDragAt(cx,cy){
+            if(!dragState||!dragState.active)return;
+            var gh=dragState.ghost;
+            gh.style.left=(cx-dragState.ox)+'px';
+            gh.style.top=(cy-dragState.oy)+'px';
+            var under=document.elementFromPoint(cx,cy);
+            var target=under&&under.closest?under.closest('.vol-card'):null;
+            var grid=g('volGrid');
+            if(target&&target!==dragState.card&&target.parentNode===grid){
+              var kids=[].slice.call(grid.children);
+              var fromI=kids.indexOf(dragState.card);
+              var toI=kids.indexOf(target);
+              if(fromI>=0&&toI>=0){
+                if(fromI<toI)grid.insertBefore(dragState.card,target.nextSibling);
+                else grid.insertBefore(dragState.card,target);
+              }
+            }
+            var vh=window.innerHeight||800;
+            dragState.scrollDir=(cy<85)?-1:((cy>vh-85)?1:0);
+            if(dragState.scrollDir&&!scrollRaf){
+              (function step(){
+                if(!dragState||!dragState.active||!dragState.scrollDir){scrollRaf=0;return}
+                window.scrollBy(0,dragState.scrollDir*11);
+                scrollRaf=requestAnimationFrame(step);
+              })();
+            }else if(!dragState.scrollDir){
+              stopAutoScroll();
+            }
+          }
+          document.addEventListener('touchmove',function(e){
+            if(!dragState)return;
+            var t=e.touches[0];if(!t)return;
+            if(!dragState.active){
+              if(Math.hypot(t.clientX-dragState.sx,t.clientY-dragState.sy)>10){
+                clearTimeout(dragState.timer);dragState=null;
+              }
+              return;
+            }
+            e.preventDefault();
+            updateDragAt(t.clientX,t.clientY);
+          },{passive:false});
+          document.addEventListener('touchend',function(){endDrag(true)});
+          document.addEventListener('touchcancel',function(){endDrag(false)});
           function renderVolGrid(){
             var grid=g('volGrid');
             grid.innerHTML='';
-            volTpls.forEach(function(t,idx){
+            var nq=normAr(volQuery);
+            var list=nq?volTpls.filter(function(t){
+              var hay=normAr((t.dataset.title||BTITLE)+' '+(t.dataset.author||BAUTH)+' '+(t.dataset.vnum||''));
+              return hay.indexOf(nq)>=0;
+            }):volTpls;
+            list.forEach(function(t){
+              var idx=volTpls.indexOf(t);
               var c=document.createElement('div');
               c.className='vol-card';
+              c.dataset.vidx=idx;
               var vn=(t.dataset.vnum||'').trim();
               var sub=(vn?(vn+' · '):'')+t.dataset.pages+' صفحة';
               c.innerHTML='<div class="vn">'+(t.dataset.title||BTITLE)+'</div><div class="vp">'+sub+'</div>';
-              if(sortMode){
-                var mv=document.createElement('div');
-                mv.className='vol-mv';
-                function mkBtn(lbl,dis,fn){
-                  var b=document.createElement('button');
-                  b.textContent=lbl;b.disabled=dis;if(dis)b.style.opacity='0.35';
-                  b.onclick=function(e){e.stopPropagation();fn()};
-                  return b;
-                }
-                mv.appendChild(mkBtn('→',idx===0,function(){
-                  var tmp=volTpls[idx-1];volTpls[idx-1]=volTpls[idx];volTpls[idx]=tmp;
-                  saveOrder();renderVolGrid();
-                }));
-                mv.appendChild(mkBtn('⇤',idx===0,function(){
-                  var item=volTpls.splice(idx,1)[0];volTpls.unshift(item);
-                  saveOrder();renderVolGrid();
-                }));
-                mv.appendChild(mkBtn('←',idx===volTpls.length-1,function(){
-                  var tmp=volTpls[idx+1];volTpls[idx+1]=volTpls[idx];volTpls[idx]=tmp;
-                  saveOrder();renderVolGrid();
-                }));
-                c.appendChild(mv);
+              if(!nq&&volTpls.length>1){
+                c.addEventListener('touchstart',function(e){
+                  if(e.touches.length!==1)return;
+                  var tc=e.touches[0];
+                  var rect=c.getBoundingClientRect();
+                  var holdMs=sortMode?120:330;
+                  dragState={
+                    card:c,sx:tc.clientX,sy:tc.clientY,
+                    ox:tc.clientX-rect.left,oy:tc.clientY-rect.top,
+                    w:rect.width,active:false,ghost:null,scrollDir:0,timer:0
+                  };
+                  dragState.timer=setTimeout(function(){
+                    if(!dragState||dragState.card!==c)return;
+                    dragState.active=true;
+                    var gh=c.cloneNode(true);
+                    gh.className='vol-drag-ghost';
+                    gh.style.width=dragState.w+'px';
+                    gh.style.left=(dragState.sx-dragState.ox)+'px';
+                    gh.style.top=(dragState.sy-dragState.oy)+'px';
+                    document.body.appendChild(gh);
+                    dragState.ghost=gh;
+                    c.classList.add('drag-slot');
+                  },holdMs);
+                },{passive:true});
               }
-              c.onclick=function(){if(!sortMode)openVolume(+t.dataset.vol,0,null)};
+              c.onclick=function(){if(!justDragged&&!sortMode)openVolume(+t.dataset.vol,0,null)};
               grid.appendChild(c);
             });
           }
@@ -3484,12 +3570,16 @@ jobs:
             applySavedOrder();
             if(volTpls.length>1){
               g('volTools').classList.add('show');
+              g('volSearch').oninput=function(){
+                volQuery=(this.value||'').trim();
+                renderVolGrid();
+              };
               g('sortModeBtn').onclick=function(){
                 sortMode=!sortMode;
                 g('sortModeBtn').style.borderColor=sortMode?'var(--ac)':'var(--line)';
                 g('sortModeBtn').style.color=sortMode?'var(--ac)':'var(--fg)';
                 g('sortResetBtn').style.display=sortMode?'inline-flex':'none';
-                renderVolGrid();
+                if(sortMode)showToast('اسحب البطاقات للترتيب');
               };
               g('sortResetBtn').onclick=function(){
                 try{localStorage.removeItem(ORDK)}catch(e){}
