@@ -1,3 +1,6 @@
+<p align="center">
+  <sub>بِسْمِ اللَّهِ الرَّحْمَٰنِ الرَّحِيمِ<br>اللَّهُمَّ صَلِّ عَلَىٰ مُحَمَّدٍ وَآلِ مُحَمَّدٍ وَعَجِّلْ فَرَجَهُمْ</sub>
+</p>
 <div align="center">
 
 # Libri — ablibrary.net Offline Reader
