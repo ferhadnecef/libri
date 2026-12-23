@@ -1313,8 +1313,16 @@ jobs:
                   }
                   val btnSettings = Button(this).apply {
                       text = "⚙"
-                      textSize = 17f
+                      textSize = 18f
                       setTextColor(fgCol)
+                      gravity = Gravity.CENTER
+                      includeFontPadding = false
+                      minWidth = 0
+                      minimumWidth = 0
+                      minHeight = 0
+                      minimumHeight = 0
+                      stateListAnimator = null
+                      setPadding(0, 0, 0, 0)
                       background = pillBg(surCol, 20, lineCol)
                       layoutParams = LinearLayout.LayoutParams(dp(40), dp(40))
                       setOnClickListener { showUiSettingsDialog() }
