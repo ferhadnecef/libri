@@ -3133,10 +3133,11 @@ jobs:
             background:var(--card);border:1px solid var(--ac);margin-bottom:14px;font-family:system-ui,sans-serif;cursor:pointer}
           .resume-ban.show{display:flex}
           .vol-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(145px,1fr));gap:10px;margin-top:10px}
-          .vol-card{border:1px solid var(--line);border-radius:16px;padding:12px;background:var(--card);cursor:pointer;text-align:center;user-select:none;-webkit-user-select:none;transition:transform .12s,opacity .12s,border-color .15s}
+          .vol-card{min-width:0;border:1px solid var(--line);border-radius:16px;padding:12px;background:var(--card);cursor:pointer;text-align:center;user-select:none;-webkit-user-select:none;transition:transform .12s,opacity .12s,border-color .15s}
           .vol-card:active{border-color:var(--ac)}
           .vol-card.drag-slot{opacity:.22;border:1.5px dashed var(--ac)}
           .vol-card .vn{font-weight:700;color:var(--ac);font-size:15px}
+          .vol-card .va,.vol-drag-ghost .va{font-size:12px;color:var(--fg);opacity:.82;margin-top:3px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;font-family:system-ui,sans-serif}
           .vol-card .vp{font-size:12px;color:var(--mut);font-family:system-ui,sans-serif;margin-top:4px}
           .vol-drag-ghost{position:fixed;z-index:95;pointer-events:none;border:1.5px solid var(--ac);border-radius:16px;padding:12px;background:var(--card);text-align:center;box-shadow:0 14px 32px rgba(0,0,0,.5);transform:scale(1.04);opacity:.96}
           .vol-drag-ghost .vn{font-weight:700;color:var(--ac);font-size:15px}
@@ -3534,8 +3535,9 @@ jobs:
               c.className='vol-card';
               c.dataset.vidx=idx;
               var vn=(t.dataset.vnum||'').trim();
+              var au=(t.dataset.author||BAUTH||'').trim();
               var sub=(vn?(vn+' · '):'')+t.dataset.pages+' صفحة';
-              c.innerHTML='<div class="vn">'+(t.dataset.title||BTITLE)+'</div><div class="vp">'+sub+'</div>';
+              c.innerHTML='<div class="vn">'+(t.dataset.title||BTITLE)+'</div>'+(au?'<div class="va">'+au+'</div>':'')+'<div class="vp">'+sub+'</div>';
               if(!nq&&volTpls.length>1){
                 c.addEventListener('touchstart',function(e){
                   if(e.touches.length!==1)return;
