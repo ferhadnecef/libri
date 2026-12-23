@@ -3404,11 +3404,13 @@ jobs:
               var nBtn=vIdx<volTpls.length-1?('<button class="p" style="flex:1;padding:12px" onclick="openVolume('+(+volTpls[vIdx+1].dataset.vol)+',0,null)">← الجزء التالي</button>'):'';
               if(pBtn||nBtn) nav='<div style="display:flex;gap:10px;margin:24px 0 8px">'+pBtn+nBtn+'</div>';
             }
-            g('readArea').innerHTML='<div class="hero" style="margin-bottom:10px"><h1>'+tpl.dataset.title+'</h1><div class="me">'+tpl.dataset.pages+' صفحة</div></div>'+tpl.innerHTML+nav;
-            g('ttlBtn').textContent=tpl.dataset.title;
+            var vn=(tpl.dataset.vnum||'').trim();
+            var fullTtl=(vn && (tpl.dataset.title||'').indexOf(vn)<0)?((tpl.dataset.title||BTITLE)+' — '+vn):(tpl.dataset.title||BTITLE);
+            g('readArea').innerHTML='<div class="hero" style="margin-bottom:10px"><h1>'+fullTtl+'</h1><div class="me">'+tpl.dataset.pages+' صفحة</div></div>'+tpl.innerHTML+nav;
+            g('ttlBtn').textContent=fullTtl;
             indexCurrentArea();
             buildSearchIndex();
-            recordHistory(curVol, pageId||'p1', tpl.dataset.title);
+            recordHistory(curVol, pageId||'p1', fullTtl);
             if(pageId){var el=document.getElementById(pageId);if(el)el.scrollIntoView()}
             else if(scrollYTarget>0) setTimeout(function(){scrollTo(0,scrollYTarget)},50);
             else scrollTo(0,0);
@@ -3420,7 +3422,9 @@ jobs:
             volTpls.forEach(function(t){
               var c=document.createElement('div');
               c.className='vol-card';
-              c.innerHTML='<div class="vn">'+(t.dataset.title||BTITLE)+'</div><div class="vp">'+t.dataset.pages+' صفحة</div>';
+              var vn=(t.dataset.vnum||'').trim();
+              var sub=(vn?(vn+' · '):'')+t.dataset.pages+' صفحة';
+              c.innerHTML='<div class="vn">'+(t.dataset.title||BTITLE)+'</div><div class="vp">'+sub+'</div>';
               c.onclick=function(){openVolume(+t.dataset.vol,0,null)};
               g('volGrid').appendChild(c);
             });
@@ -3431,7 +3435,10 @@ jobs:
 
           function volLabelFor(v){
             var t=volTpls.find(function(x){return +x.dataset.vol===+v});
-            return t?(t.dataset.title||'').trim():'';
+            if(!t)return '';
+            var ttl=(t.dataset.title||'').trim();
+            var vn=(t.dataset.vnum||'').trim();
+            return (vn && ttl.indexOf(vn)<0)?(ttl?(ttl+' — '+vn):vn):ttl;
           }
 
           function currentPageLabel(){
