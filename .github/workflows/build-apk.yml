@@ -3613,13 +3613,24 @@ jobs:
             return (vn && ttl.indexOf(vn)<0)?(ttl?(ttl+' — '+vn):vn):ttl;
           }
 
-          function currentPageLabel(){
-            var leaves=g('readArea').querySelectorAll('.leaf'), mid=innerHeight*0.35, best='p1';
+          function currentLeafEl(){
+            var leaves=g('readArea').querySelectorAll('.leaf'), mid=innerHeight*0.35, best=leaves[0]||null;
             for(var i=0;i<leaves.length;i++){
               var r=leaves[i].getBoundingClientRect();
-              if(r.top<=mid) best=leaves[i].id||best;
+              if(r.top<=mid) best=leaves[i];
             }
             return best;
+          }
+
+          function leafPageLabel(lf){
+            var fl=lf&&lf.querySelector('.folio');
+            var txt=fl?(fl.textContent||'').replace(/^ص\s*/,'').trim():'';
+            return txt||((lf&&lf.id)||'').replace(/^p/,'');
+          }
+
+          function currentPageLabel(){
+            var lf=currentLeafEl();
+            return (lf&&lf.id)||'p1';
           }
 
           function updatePagePill(){
@@ -3628,9 +3639,8 @@ jobs:
             if(isMultiVol && curVol===0){pill.style.display='none';return}
             var leaves=g('readArea').querySelectorAll('.leaf');
             if(!leaves.length){pill.style.display='none';return}
-            var curNum=currentPageLabel().replace('p','');
-            var lastId=leaves[leaves.length-1].id||'';
-            var totNum=(lastId.indexOf('p')===0?lastId.replace('p',''):'')||String(leaves.length);
+            var curNum=leafPageLabel(currentLeafEl());
+            var totNum=leafPageLabel(leaves[leaves.length-1])||String(leaves.length);
             pill.innerHTML='<span class="pc">'+curNum+'</span><span class="pt">/ '+totNum+'</span>';
             pill.style.display='inline-flex';
           }
