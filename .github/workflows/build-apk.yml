@@ -2894,18 +2894,46 @@ jobs:
                   bkRow.addView(bRestore)
                   box.addView(bkRow)
 
-                  val cbKeepScreen = CheckBox(this).apply {
+                  var keepScreen = uiKeepScreenOn()
+                  val keepDot = View(this).apply {
+                      layoutParams = FrameLayout.LayoutParams(dp(10), dp(10), Gravity.END or Gravity.CENTER_VERTICAL).apply {
+                          marginEnd = dp(16)
+                      }
+                  }
+                  val keepLbl = TextView(this).apply {
                       text = L.keepScreenLbl
-                      isChecked = uiKeepScreenOn()
-                      setTextColor(fgCol)
                       textSize = 14f
-                      setPadding(dp(12), 0, dp(16), 0)
-                      background = pillBg(surCol, 20, lineCol)
+                      gravity = Gravity.CENTER
+                      setPadding(dp(36), 0, dp(36), 0)
+                      layoutParams = FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT)
+                  }
+                  val keepRow = FrameLayout(this).apply {
                       layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, dp(40)).apply {
                           topMargin = dp(14)
                       }
+                      addView(keepLbl)
+                      addView(keepDot)
                   }
-                  box.addView(cbKeepScreen)
+                  fun syncKeepRow() {
+                      val activeBg = if (dark) Color.parseColor("#13251B") else Color.parseColor("#E6F4EC")
+                      keepRow.background = pillBg(if (keepScreen) activeBg else surCol, 20, if (keepScreen) emerald else lineCol)
+                      keepLbl.setTextColor(if (keepScreen) emerald else fgCol)
+                      keepDot.background = GradientDrawable().apply {
+                          shape = GradientDrawable.OVAL
+                          if (keepScreen) {
+                              setColor(emerald)
+                          } else {
+                              setColor(Color.TRANSPARENT)
+                              setStroke(dp(1), lineCol)
+                          }
+                      }
+                  }
+                  syncKeepRow()
+                  keepRow.setOnClickListener {
+                      keepScreen = !keepScreen
+                      syncKeepRow()
+                  }
+                  box.addView(keepRow)
 
                   box.addView(Button(this).apply {
                       text = L.repoLink
@@ -2951,7 +2979,7 @@ jobs:
                           sp.edit()
                               .putString("theme", curTheme)
                               .putInt("fs", curFs)
-                              .putBoolean("keep_screen_on", cbKeepScreen.isChecked)
+                              .putBoolean("keep_screen_on", keepScreen)
                               .apply()
                           recreate()
                       }
