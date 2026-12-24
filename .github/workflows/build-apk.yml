@@ -235,6 +235,9 @@ jobs:
               val backupExport get() = t("Экспорт ZIP", "ZIP ixrac", "تصدير ZIP")
               val backupRestore get() = t("Восстановить", "Bərpa et", "استعادة")
               val keepScreenLbl get() = t("Не выключать экран", "Ekranı açıq saxla", "إبقاء الشاشة مضاءة")
+              val aboutLbl get() = t("О программе", "Haqqında", "حول التطبيق")
+              val aboutSourceDesc get() = t("Все книги загружаются с сайта ablibrary.net", "Bütün kitablar ablibrary.net saytından yüklənir", "يتم تحميل جميع الكتب من موقع ablibrary.net")
+              val openSiteBtn get() = t("Открыть ablibrary.net ↗", "ablibrary.net-i aç ↗", "فتح ablibrary.net ↗")
               fun addedToQueue(n: Int) = t("Добавлено в очередь ($n)", "Növbəyə əlavə edildi ($n)", "تمت الإضافة إلى قائمة الانتظار ($n)")
               val backupEmpty get() = t("Нет книг для копирования", "Köçürmək üçün kitab yoxdur", "لا توجد كتب للنسخ")
               val backupBusy get() = t("Создаю ZIP-архив…", "ZIP arxivi hazırlanır…", "جارٍ إنشاء ملف ZIP…")
@@ -2910,6 +2913,33 @@ jobs:
                   }
                   box.addView(cbKeepScreen)
 
+                  box.addView(TextView(this).apply {
+                      text = L.aboutLbl
+                      textSize = 13f
+                      setTextColor(fgCol)
+                      setPadding(0, dp(14), 0, dp(6))
+                  })
+                  box.addView(TextView(this).apply {
+                      text = L.aboutSourceDesc
+                      textSize = 12f
+                      setTextColor(if (dark) Color.parseColor("#8EA398") else Color.parseColor("#6B6A63"))
+                      setPadding(0, 0, 0, dp(8))
+                  })
+                  box.addView(Button(this).apply {
+                      text = L.openSiteBtn
+                      isAllCaps = false
+                      textSize = 13f
+                      setTextColor(emerald)
+                      minHeight = 0
+                      minimumHeight = 0
+                      stateListAnimator = null
+                      background = pillBg(surCol, 20, lineCol)
+                      layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, dp(38))
+                      setOnClickListener {
+                          startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("https://ablibrary.net")))
+                      }
+                  })
+
                   dlgRef = AlertDialog.Builder(this)
                       .setTitle(L.settingsTitle)
                       .setView(box)
@@ -3319,7 +3349,6 @@ jobs:
               <div class="hero">
                 <h1>__TITLE__</h1>
                 <div class="au">__AUTHOR__</div>
-                <div class="me">ablibrary.net · __COUNT__ صفحة</div>
               </div>
               <div class="resume-ban" id="resumeBan">
                 <div><div style="font-weight:700;color:var(--ac);font-size:14px">متابعة القراءة</div>
