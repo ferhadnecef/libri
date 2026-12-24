@@ -606,6 +606,7 @@ jobs:
                           if (cancelFlag.get()) break
                           if (id in doneIds || id in existingBids) continue
                           val prefix = if (ids.size > 1) "[${idx + 1}/${ids.size}] " else ""
+                          notifyState(true, (idx * 100) / ids.size.coerceAtLeast(1), "$prefix${L.fetchingToc(id)}", null)
                           val book = fetchBookData(id, prefix)
                           if (cancelFlag.get() || book.body.isEmpty()) break
                           val baseTitle = book.title.replace(Regex("\\s*Vol\\.\\s*\\d+.*$"), "").trim()
@@ -1872,6 +1873,7 @@ jobs:
                               background = pillBg(emerald, 20)
                               layoutParams = LinearLayout.LayoutParams(0, dp(36), 1f)
                               setOnClickListener {
+                                  pCard.visibility = View.GONE
                                   applyDownloadState(true, 0, L.resuming)
                                   DownloadService.resume(this@MainActivity)
                               }
