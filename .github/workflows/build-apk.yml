@@ -1209,8 +1209,8 @@ jobs:
               private lateinit var input: EditText
               private lateinit var btnDownload: Button
               private lateinit var btnCancel: Button
-              private lateinit var cbMerge: CheckBox
-              private lateinit var cbAppend: CheckBox
+              private var mergeChecked = false
+              private var appendChecked = false
               private lateinit var list: LinearLayout
               private lateinit var selectionBar: LinearLayout
               private lateinit var btnSelRename: ImageButton
@@ -1382,12 +1382,12 @@ jobs:
                       hint = L.hint
                       setHintTextColor(mutCol)
                       setTextColor(fgCol)
-                      textSize = fs
+                      textSize = 14f
                       isSingleLine = true
                       gravity = Gravity.CENTER_VERTICAL
-                      setPadding(dp(18), 0, dp(18), 0)
-                      background = pillBg(surCol, 24, lineCol)
-                      layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, dp(48))
+                      setPadding(dp(16), 0, dp(16), 0)
+                      background = pillBg(surCol, 18, lineCol)
+                      layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, dp(36))
                   }
 
                   val btnRow = LinearLayout(this).apply {
@@ -1400,67 +1400,98 @@ jobs:
                       text = L.download
                       isAllCaps = false
                       setTextColor(Color.parseColor("#042016"))
-                      textSize = fs
+                      textSize = 14f
                       minHeight = 0
                       minimumHeight = 0
                       stateListAnimator = null
                       setPadding(dp(16), 0, dp(16), 0)
-                      background = pillBg(emerald, 24)
-                      layoutParams = LinearLayout.LayoutParams(0, dp(48), 1f)
+                      background = pillBg(emerald, 18)
+                      layoutParams = LinearLayout.LayoutParams(0, dp(36), 1f)
                   }
                   val btnSearchBook = Button(this).apply {
                       text = "🔍"
                       isAllCaps = false
-                      textSize = 16f
+                      textSize = 14f
                       setTextColor(fgCol)
                       minHeight = 0
                       minimumHeight = 0
                       stateListAnimator = null
                       setPadding(0, 0, 0, 0)
-                      background = pillBg(surCol, 24, lineCol)
-                      layoutParams = LinearLayout.LayoutParams(dp(48), dp(48)).apply { marginStart = dp(8) }
+                      background = pillBg(surCol, 18, lineCol)
+                      layoutParams = LinearLayout.LayoutParams(dp(36), dp(36)).apply { marginStart = dp(8) }
                   }
                   btnCancel = Button(this).apply {
                       text = L.cancel
                       isAllCaps = false
                       setTextColor(fgCol)
+                      textSize = 13.5f
                       minHeight = 0
                       minimumHeight = 0
                       stateListAnimator = null
-                      setPadding(dp(16), 0, dp(16), 0)
-                      background = pillBg(surCol, 24, lineCol)
+                      setPadding(dp(14), 0, dp(14), 0)
+                      background = pillBg(surCol, 18, lineCol)
                       visibility = View.GONE
                       layoutParams = LinearLayout.LayoutParams(
-                          LinearLayout.LayoutParams.WRAP_CONTENT, dp(48)
+                          LinearLayout.LayoutParams.WRAP_CONTENT, dp(36)
                       ).apply { marginStart = dp(8) }
                   }
                   btnRow.addView(btnDownload)
                   btnRow.addView(btnSearchBook)
                   btnRow.addView(btnCancel)
 
-                  cbMerge = CheckBox(this).apply {
-                      text = L.merge
-                      setTextColor(fgCol)
-                      textSize = 14f
-                      setPadding(dp(12), 0, dp(16), 0)
-                      background = pillBg(surCol, 24, lineCol)
-                      layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, dp(48)).apply {
-                          bottomMargin = dp(8)
+                  fun makeToggleRow(label: String, bottomMarginDp: Int): Pair<LinearLayout, View> {
+                      val dot = View(this).apply {
+                          layoutParams = LinearLayout.LayoutParams(dp(10), dp(10)).apply {
+                              marginStart = dp(14)
+                              marginEnd = dp(10)
+                          }
                       }
-                  }
-
-                  cbAppend = CheckBox(this).apply {
-                      text = L.appendMode
-                      setTextColor(fgCol)
-                      textSize = 14f
-                      setPadding(dp(12), 0, dp(16), 0)
-                      background = pillBg(surCol, 24, lineCol)
-                      layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, dp(48)).apply {
-                          bottomMargin = dp(4)
+                      val lbl = TextView(this).apply {
+                          text = label
+                          setTextColor(fgCol)
+                          textSize = 13.5f
+                          isSingleLine = true
                       }
+                      val row = LinearLayout(this).apply {
+                          orientation = LinearLayout.HORIZONTAL
+                          gravity = Gravity.CENTER_VERTICAL
+                          layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, dp(36)).apply {
+                              bottomMargin = dp(bottomMarginDp)
+                          }
+                          addView(dot)
+                          addView(lbl)
+                      }
+                      return row to dot
                   }
-                  cbMerge.setOnCheckedChangeListener { _, checked -> if (checked) cbAppend.isChecked = false }
-                  cbAppend.setOnCheckedChangeListener { _, checked -> if (checked) cbMerge.isChecked = false }
+                  val (cbMerge, mergeDot) = makeToggleRow(L.merge, 8)
+                  val (cbAppend, appendDot) = makeToggleRow(L.appendMode, 4)
+                  fun syncDownloadToggles() {
+                      fun applyState(row: LinearLayout, dot: View, checked: Boolean) {
+                          row.background = pillBg(surCol, 18, if (checked) emerald else lineCol)
+                          dot.background = GradientDrawable().apply {
+                              shape = GradientDrawable.OVAL
+                              if (checked) {
+                                  setColor(emerald)
+                              } else {
+                                  setColor(Color.TRANSPARENT)
+                                  setStroke(dp(1), lineCol)
+                              }
+                          }
+                      }
+                      applyState(cbMerge, mergeDot, mergeChecked)
+                      applyState(cbAppend, appendDot, appendChecked)
+                  }
+                  syncDownloadToggles()
+                  cbMerge.setOnClickListener {
+                      mergeChecked = !mergeChecked
+                      if (mergeChecked) appendChecked = false
+                      syncDownloadToggles()
+                  }
+                  cbAppend.setOnClickListener {
+                      appendChecked = !appendChecked
+                      if (appendChecked) mergeChecked = false
+                      syncDownloadToggles()
+                  }
 
                   progress = ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal).apply {
                       max = 100
@@ -3183,7 +3214,7 @@ jobs:
               }
 
               private fun startQueueDownload(ids: List<Int>) {
-                  if (cbAppend.isChecked) {
+                  if (appendChecked) {
                       val existing = filesDir.listFiles().orEmpty()
                           .filter { it.name.startsWith("book") && it.name.endsWith(".html") }
                           .sortedByDescending { it.lastModified() }
@@ -3207,7 +3238,7 @@ jobs:
                       }
                       return
                   }
-                  val mergeMode = cbMerge.isChecked && ids.size > 1
+                  val mergeMode = mergeChecked && ids.size > 1
                   applyDownloadState(true, 0, if (ids.size == 1) L.preparing else L.queueOf(ids.size))
                   DownloadService.start(this, ids, mergeMode)
               }
