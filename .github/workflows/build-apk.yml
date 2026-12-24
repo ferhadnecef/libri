@@ -3220,6 +3220,17 @@ jobs:
           .vol-srch{flex:1;min-width:0;border:1px solid var(--line);background:var(--sur);color:var(--fg);border-radius:99px;padding:8px 14px;font-size:13px;outline:none;font-family:system-ui,sans-serif}
           .vol-srch:focus{border-color:var(--ac)}
           .vol-tools .pill-btn{flex-shrink:0;white-space:nowrap}
+          .vol-crumb{display:none;align-items:center;gap:8px;margin:8px 0 2px;padding:8px 14px;border-radius:14px;background:var(--sur);border:1px solid var(--line);font-family:system-ui,sans-serif;font-size:13px;font-weight:700;color:var(--ac);cursor:pointer}
+          .vol-crumb.show{display:flex}
+          .vol-card.folder-card{border-color:rgba(16,185,129,.35)}
+          .vol-card .vf-ico{font-size:18px;margin-bottom:2px}
+          .vol-card .v-act{margin-top:6px;display:flex;gap:6px;justify-content:center}
+          .vol-card .v-act button{border:1px solid var(--line);background:var(--sur);color:var(--fg);border-radius:99px;padding:3px 9px;font-size:11px;font-weight:600;cursor:pointer}
+          .fld-dlg-bg{position:fixed;inset:0;z-index:96;background:rgba(0,0,0,.55);display:none;align-items:center;justify-content:center;padding:18px}
+          .fld-dlg-bg.open{display:flex}
+          .fld-dlg{width:min(340px,92vw);background:var(--card);border:1px solid var(--line);border-radius:20px;padding:16px;font-family:system-ui,sans-serif}
+          .fld-dlg h4{margin:0 0 10px;font-size:16px;color:var(--ac)}
+          .fld-opt{width:100%;text-align:right;border:1px solid var(--line);background:var(--sur);color:var(--fg);border-radius:12px;padding:9px 12px;margin-bottom:6px;font-size:13px;font-weight:600;cursor:pointer}
           .leaf{border-bottom:1px solid var(--line);padding:12px 4px 18px;margin-bottom:10px}
           .folio{display:inline-block;font-size:11px;font-family:system-ui,sans-serif;color:var(--ac);background:var(--ac-soft);
             border:1px solid rgba(52,211,153,.28);border-radius:99px;padding:2px 10px;margin-bottom:8px;font-weight:700}
@@ -3317,9 +3328,11 @@ jobs:
               </div>
               <div class="vol-tools" id="volTools">
                 <input class="vol-srch" id="volSearch" type="search" placeholder="بحث بالعنوان أو المؤلف…">
+                <button class="pill-btn" id="newFldBtn" title="مجلد جديد">+ مجلد</button>
                 <button class="pill-btn" id="sortResetBtn" style="display:none">↺ إعادة</button>
                 <button class="pill-btn" id="sortModeBtn">⇅ ترتيب</button>
               </div>
+              <div class="vol-crumb" id="volCrumb"><span>→</span><span id="volCrumbTxt"></span></div>
               <div class="vol-grid" id="volGrid"></div>
             </div>
             <div id="readArea">__BODY__<!--LIBRI_END_READ--></div>
@@ -3398,6 +3411,13 @@ jobs:
             <div class="drawer" style="width:100%;max-width:none;height:100%;border-radius:0;border:0;background:var(--bg);padding:16px 14px 28px">
               <div class="dr-hd" style="max-width:740px;margin:0 auto 14px"><span style="width:38px;flex-shrink:0"></span><h3 id="srchTitle" style="flex:1;text-align:center;margin:0">نتائج البحث</h3><button class="ibtn" id="closeSrch">✕</button></div>
               <div id="srchList" style="max-width:740px;margin:0 auto"></div>
+            </div>
+          </div>
+          <div class="fld-dlg-bg" id="fldBg">
+            <div class="fld-dlg">
+              <h4 id="fldDlgTitle">نقل إلى مجلد</h4>
+              <div id="fldDlgBody"></div>
+              <button class="pill-btn" id="fldDlgClose" style="width:100%;margin-top:6px">إغلاق</button>
             </div>
           </div>
           <div class="page-pill" id="pagePill"></div>
@@ -3511,7 +3531,49 @@ jobs:
           }
 
           var ORIG_VOL_TPLS=volTpls.slice();
-          var ORDK='libri_order_'+BID, sortMode=false, volQuery='';
+          var ORDK='libri_order_'+BID, FLDK='libri_folders_'+BID, sortMode=false, volQuery='', curFolder=null;
+          function loadFldData(){
+            var d={custom:[],assign:{}};
+            try{var p=JSON.parse(localStorage.getItem(FLDK)||'null');if(p&&Array.isArray(p.custom))d.custom=p.custom;if(p&&p.assign)d.assign=p.assign;}catch(e){}
+            return d;
+          }
+          function saveFldData(d){try{localStorage.setItem(FLDK,JSON.stringify(d))}catch(e){}}
+          function openFolderPicker(volId){
+            var d=loadFldData(), b=g('fldDlgBody');
+            g('fldDlgTitle').textContent='نقل إلى مجلد';
+            b.innerHTML='';
+            d.custom.forEach(function(fn){
+              var btn=document.createElement('button');
+              btn.className='fld-opt';
+              btn.textContent='📁 '+fn+(d.assign[volId]===fn?' ✓':'');
+              btn.onclick=function(){d.assign[volId]=fn;saveFldData(d);g('fldBg').classList.remove('open');renderVolGrid()};
+              b.appendChild(btn);
+            });
+            if(d.assign[volId]){
+              var rm=document.createElement('button');
+              rm.className='fld-opt';
+              rm.textContent='↩ إزالة من المجلد';
+              rm.onclick=function(){delete d.assign[volId];saveFldData(d);g('fldBg').classList.remove('open');renderVolGrid()};
+              b.appendChild(rm);
+            }
+            var mk=document.createElement('button');
+            mk.className='fld-opt';
+            mk.style.color='var(--ac)';
+            mk.textContent='+ إنشاء مجلد جديد';
+            mk.onclick=function(){
+              var nm=(prompt('اسم المجلد الجديد:')||'').trim();
+              if(!nm)return;
+              if(d.custom.indexOf(nm)<0)d.custom.push(nm);
+              d.assign[volId]=nm;
+              saveFldData(d);
+              g('fldBg').classList.remove('open');
+              renderVolGrid();
+            };
+            b.appendChild(mk);
+            g('fldBg').classList.add('open');
+          }
+          if(g('fldDlgClose'))g('fldDlgClose').onclick=function(){g('fldBg').classList.remove('open')};
+          if(g('fldBg'))g('fldBg').onclick=function(e){if(e.target===this)this.classList.remove('open')};
           function cleanParens(s){return (s||'').replace(/\(\s+/g,'(').replace(/\s+\)/g,')')}
           function normAr(s){
             return (s||'').toLowerCase().replace(/[\u064B-\u065F\u0670\u0640]/g,'').replace(/[أإآ]/g,'ا').replace(/ة/g,'ه').replace(/ى/g,'ي');
@@ -3542,13 +3604,18 @@ jobs:
               justDragged=true;setTimeout(function(){justDragged=false},140);
               if(commit){
                 var grid=g('volGrid');
-                var newOrder=[];
+                var movedOrder=[];
                 [].slice.call(grid.children).forEach(function(el){
                   var idx=+el.dataset.vidx;
-                  if(!isNaN(idx)&&volTpls[idx])newOrder.push(volTpls[idx]);
+                  if(!isNaN(idx)&&volTpls[idx])movedOrder.push(volTpls[idx]);
                 });
-                if(newOrder.length===volTpls.length){
-                  volTpls=newOrder;
+                if(movedOrder.length===volTpls.length){
+                  volTpls=movedOrder;
+                  saveOrder();
+                }else if(movedOrder.length>1){
+                  var inSubset={};movedOrder.forEach(function(t){inSubset[+t.dataset.vol]=true});
+                  var pos=0;
+                  volTpls=volTpls.map(function(t){return inSubset[+t.dataset.vol]?movedOrder[pos++]:t});
                   saveOrder();
                 }
               }
@@ -3599,14 +3666,37 @@ jobs:
           document.addEventListener('touchend',function(){endDrag(true)});
           document.addEventListener('touchcancel',function(){endDrag(false)});
           function renderVolGrid(){
-            var grid=g('volGrid');
+            var grid=g('volGrid'), crumb=g('volCrumb'), crumbTxt=g('volCrumbTxt');
             grid.innerHTML='';
+            var fldData=loadFldData();
             var nq=normAr(volQuery);
-            var list=nq?volTpls.filter(function(t){
-              var hay=normAr((t.dataset.title||BTITLE)+' '+(t.dataset.author||BAUTH)+' '+(t.dataset.vnum||''));
-              return hay.indexOf(nq)>=0;
-            }):volTpls;
-            list.forEach(function(t){
+            function buildEntries(){
+              var out=[], customMap={}, autoMap={}, autoOrder=[];
+              fldData.custom.forEach(function(fn){customMap[fn]=[]});
+              volTpls.forEach(function(t){
+                var vId=String(t.dataset.vol);
+                var cf=fldData.assign[vId];
+                if(cf&&customMap.hasOwnProperty(cf)){
+                  customMap[cf].push(t);
+                }else{
+                  var ttl=cleanParens((t.dataset.title||BTITLE).trim());
+                  var au=(t.dataset.author||BAUTH||'').trim();
+                  var ak=ttl+'||'+au;
+                  if(!autoMap[ak]){autoMap[ak]={key:'auto:'+ak,title:ttl,author:au,items:[]};autoOrder.push(ak)}
+                  autoMap[ak].items.push(t);
+                }
+              });
+              fldData.custom.forEach(function(fn){
+                out.push({kind:'folder',fkey:'custom:'+fn,name:fn,author:'',items:customMap[fn],isCustom:true});
+              });
+              autoOrder.forEach(function(ak){
+                var grp=autoMap[ak];
+                if(grp.items.length>1) out.push({kind:'folder',fkey:grp.key,name:grp.title,author:grp.author,items:grp.items,isCustom:false});
+                else out.push({kind:'vol',tpl:grp.items[0]});
+              });
+              return out;
+            }
+            function appendVolCard(t){
               var idx=volTpls.indexOf(t);
               var c=document.createElement('div');
               c.className='vol-card';
@@ -3615,6 +3705,12 @@ jobs:
               var au=(t.dataset.author||BAUTH||'').trim();
               var sub=(vn?(vn+' · '):'')+t.dataset.pages+' صفحة';
               c.innerHTML='<div class="vn">'+cleanParens(t.dataset.title||BTITLE)+'</div>'+(au?'<div class="va">'+au+'</div>':'')+'<div class="vp">'+sub+'</div>';
+              if(sortMode){
+                var act=document.createElement('div');act.className='v-act';
+                var mvBtn=document.createElement('button');mvBtn.textContent='📁 نقل';
+                mvBtn.onclick=function(e){e.stopPropagation();openFolderPicker(String(t.dataset.vol))};
+                act.appendChild(mvBtn);c.appendChild(act);
+              }
               if(!nq&&volTpls.length>1){
                 c.addEventListener('touchstart',function(e){
                   if(e.touches.length!==1)return;
@@ -3642,8 +3738,48 @@ jobs:
               }
               c.onclick=function(){if(!justDragged&&!sortMode)openVolume(+t.dataset.vol,0,null)};
               grid.appendChild(c);
+            }
+            if(nq){
+              if(crumb)crumb.classList.remove('show');
+              volTpls.filter(function(t){
+                var hay=normAr((t.dataset.title||BTITLE)+' '+(t.dataset.author||BAUTH)+' '+(t.dataset.vnum||''));
+                return hay.indexOf(nq)>=0;
+              }).forEach(appendVolCard);
+              return;
+            }
+            if(curFolder){
+              var entries=buildEntries();
+              var found=entries.find(function(e){return e.kind==='folder'&&e.fkey===curFolder});
+              if(!found){curFolder=null;}
+              else{
+                if(crumb&&crumbTxt){crumbTxt.textContent=found.name+' ('+found.items.length+')';crumb.classList.add('show');}
+                found.items.forEach(appendVolCard);
+                return;
+              }
+            }
+            if(crumb)crumb.classList.remove('show');
+            var entries=buildEntries();
+            entries.forEach(function(ent){
+              if(ent.kind==='vol'){appendVolCard(ent.tpl);return;}
+              var c=document.createElement('div');
+              c.className='vol-card folder-card';
+              var totP=0;ent.items.forEach(function(x){totP+=(+x.dataset.pages||0)});
+              var sub=ent.items.length+' أجزاء'+(totP?(' · '+totP+' صفحة'):'');
+              c.innerHTML='<div class="vf-ico">📁</div><div class="vn">'+ent.name+'</div>'+(ent.author?'<div class="va">'+ent.author+'</div>':'')+'<div class="vp">'+sub+'</div>';
+              if(sortMode&&ent.isCustom&&ent.items.length===0){
+                var act=document.createElement('div');act.className='v-act';
+                var delBtn=document.createElement('button');delBtn.textContent='✕ حذف';
+                delBtn.onclick=function(e){
+                  e.stopPropagation();
+                  var d=loadFldData();d.custom=d.custom.filter(function(x){return x!==ent.name});saveFldData(d);renderVolGrid();
+                };
+                act.appendChild(delBtn);c.appendChild(act);
+              }
+              c.onclick=function(){if(!justDragged){curFolder=ent.fkey;renderVolGrid();scrollTo(0,0);}};
+              grid.appendChild(c);
             });
           }
+          if(g('volCrumb'))g('volCrumb').onclick=function(){curFolder=null;renderVolGrid();};
           if(isMultiVol){
             g('readArea').innerHTML='';
             applySavedOrder();
@@ -3653,12 +3789,20 @@ jobs:
                 volQuery=(this.value||'').trim();
                 renderVolGrid();
               };
+              if(g('newFldBtn'))g('newFldBtn').onclick=function(){
+                var nm=(prompt('اسم المجلد الجديد:')||'').trim();
+                if(!nm)return;
+                var d=loadFldData();
+                if(d.custom.indexOf(nm)<0){d.custom.push(nm);saveFldData(d);}
+                renderVolGrid();
+              };
               g('sortModeBtn').onclick=function(){
                 sortMode=!sortMode;
                 g('sortModeBtn').style.borderColor=sortMode?'var(--ac)':'var(--line)';
                 g('sortModeBtn').style.color=sortMode?'var(--ac)':'var(--fg)';
                 g('sortResetBtn').style.display=sortMode?'inline-flex':'none';
-                if(sortMode)showToast('اسحب البطاقات للترتيب');
+                renderVolGrid();
+                if(sortMode)showToast('اسحب للترتيب أو انقل إلى مجلد');
               };
               g('sortResetBtn').onclick=function(){
                 try{localStorage.removeItem(ORDK)}catch(e){}
