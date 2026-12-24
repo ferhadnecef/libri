@@ -550,8 +550,15 @@ jobs:
                   val effectiveMerge = mergeMode || appendPath != null
                   val existingBids = if (appendPath != null) {
                       runCatching {
-                          Regex("data-bid=\"(\\d+)\"").findAll(File(appendPath).readText())
+                          val t = File(appendPath).readText()
+                          val found = Regex("data-bid=\"(\\d+)\"").findAll(t)
                               .mapNotNull { it.groupValues[1].toIntOrNull() }.toSet()
+                          if (found.isNotEmpty()) {
+                              found
+                          } else {
+                              Regex("var BID='(\\d+)'").find(t)?.groupValues?.get(1)?.toIntOrNull()
+                                  ?.let { setOf(it) } ?: emptySet()
+                          }
                       }.getOrDefault(emptySet())
                   } else emptySet()
                   val baseVolOffset = if (appendPath != null) {
@@ -655,29 +662,33 @@ jobs:
                                   val oldIds = Regex("<meta name=\"libri-ids\" content=\"(.*?)\"").find(oldHtml)?.groupValues?.get(1)?.trim()
                                       ?: targetFile.nameWithoutExtension.removePrefix("book").removeSuffix("_all")
                                   val combinedIds = "$oldIds, $newIdsStr"
-                                  val updatedHtml = if (oldHtml.contains("class=\"vol-tpl\"")) {
-                                      var u = if (oldHtml.contains("<!--LIBRI_END_READ-->")) {
-                                          oldHtml.replace("<!--LIBRI_END_READ-->", newTpls + "<!--LIBRI_END_READ-->")
-                                      } else {
-                                          oldHtml.replaceFirst(Regex("</div>\\s*<div class=\"sel-bar\""), "$newTpls</div><div class=\"sel-bar\"")
+                                  val oldAuth = Regex("BAUTH='(.*?)'").find(oldHtml)?.groupValues?.get(1) ?: ""
+                                  val oldBid = Regex("var BID='(.*?)'").find(oldHtml)?.groupValues?.get(1) ?: oldIds
+                                  val oldPagesCount = Regex("ablibrary\\.net · (\\d+) صفحة").find(oldHtml)?.groupValues?.get(1)?.toIntOrNull()
+                                  val startTag = "<div id=\"readArea\">"
+                                  val sIdx = oldHtml.indexOf(startTag)
+                                  val rawBody = if (sIdx >= 0) {
+                                      val bodyStart = sIdx + startTag.length
+                                      val endMarker = oldHtml.indexOf("<!--LIBRI_END_READ-->", bodyStart)
+                                      val endSel = oldHtml.indexOf("<div class=\"sel-bar\"", bodyStart)
+                                      val bodyEnd = when {
+                                          endMarker >= 0 -> endMarker
+                                          endSel >= 0 -> oldHtml.lastIndexOf("</div>", endSel).let { if (it > bodyStart) it else endSel }
+                                          else -> bodyStart
                                       }
+                                      oldHtml.substring(bodyStart, bodyEnd).replace("<!--LIBRI_END_READ-->", "")
+                                  } else ""
+                                  val cleanTitle = oldTitle.replace(Regex("\\s*\\(\\d+\\)$"), "").trim().ifEmpty { oldTitle }
+                                  val updatedHtml = if (rawBody.contains("class=\"vol-tpl\"")) {
                                       val newTotalVols = baseVolOffset + doneIds.size
-                                      val cleanTitle = oldTitle.replace(Regex("\\s*\\(\\d+\\)$"), "")
                                       val nextTitle = "$cleanTitle ($newTotalVols)"
-                                      u = u.replaceFirst(Regex("<title>.*?</title>"), "<title>${esc(nextTitle)}</title>")
-                                      u = if (u.contains("<meta name=\"libri-ids\"")) {
-                                          u.replaceFirst(Regex("<meta name=\"libri-ids\" content=\".*?\">"), "<meta name=\"libri-ids\" content=\"${esc(combinedIds)}\">")
-                                      } else {
-                                          u.replace("<title>", "<meta name=\"libri-ids\" content=\"${esc(combinedIds)}\"><title>")
-                                      }
-                                      u
+                                      val totalPages = (oldPagesCount ?: 0) + mergedPages
+                                      renderBook(oldBid, nextTitle, oldAuth, totalPages, rawBody + newTpls, combinedIds)
                                   } else {
-                                      val oldBid = Regex("var BID='(.*?)'").find(oldHtml)?.groupValues?.get(1) ?: oldIds
-                                      val oldAuth = Regex("BAUTH='(.*?)'").find(oldHtml)?.groupValues?.get(1) ?: ""
-                                      val oldBody = Regex("<div id=\"readArea\">([\\s\\S]*?)</div>\\s*<div class=\"sel-bar\"").find(oldHtml)?.groupValues?.get(1) ?: ""
-                                      val oldPages = Regex("class=\"leaf\"").findAll(oldBody).count().coerceAtLeast(1)
-                                      val firstTpl = "<template class=\"vol-tpl\" data-vol=\"1\" data-bid=\"${esc(oldBid)}\" data-author=\"${esc(oldAuth)}\" data-title=\"${esc(oldTitle)}\" data-pages=\"$oldPages\">$oldBody</template>"
-                                      renderBook("merged_$oldBid", oldTitle, oldAuth, oldPages + mergedPages, firstTpl + newTpls, combinedIds)
+                                      val oldPages = Regex("class=\"leaf\"").findAll(rawBody).count().coerceAtLeast(1)
+                                      val nextTitle = "$cleanTitle (${1 + doneIds.size})"
+                                      val firstTpl = "<template class=\"vol-tpl\" data-vol=\"1\" data-bid=\"${esc(oldBid)}\" data-author=\"${esc(oldAuth)}\" data-title=\"${esc(cleanTitle)}\" data-pages=\"$oldPages\">$rawBody</template>"
+                                      renderBook("merged_$oldBid", nextTitle, oldAuth, oldPages + mergedPages, firstTpl + newTpls, combinedIds)
                                   }
                                   targetFile.writeText(updatedHtml)
                                   saveToPublicDownloads(oldTitle, oldTitle, updatedHtml)
@@ -1304,6 +1315,7 @@ jobs:
                   val headerRow = LinearLayout(this).apply {
                       orientation = LinearLayout.HORIZONTAL
                       gravity = Gravity.CENTER_VERTICAL
+                      setPadding(0, 0, 0, dp(12))
                   }
                   val header = TextView(this).apply {
                       text = "Libri · ablibrary.net"
@@ -1330,12 +1342,6 @@ jobs:
                   }
                   headerRow.addView(header)
                   headerRow.addView(btnSettings)
-                  val sub = TextView(this).apply {
-                      text = L.sub
-                      textSize = 13f
-                      setTextColor(mutCol)
-                      setPadding(dp(4), 0, 0, dp(16))
-                  }
 
                   input = EditText(this).apply {
                       hint = L.hint
@@ -1477,7 +1483,6 @@ jobs:
                   }
 
                   panel.addView(headerRow)
-                  panel.addView(sub)
                   panel.addView(input)
                   panel.addView(btnRow)
                   panel.addView(cbMerge)
