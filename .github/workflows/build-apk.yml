@@ -2915,9 +2915,8 @@ jobs:
                       addView(keepDot)
                   }
                   fun syncKeepRow() {
-                      val activeBg = if (dark) Color.parseColor("#13251B") else Color.parseColor("#E6F4EC")
-                      keepRow.background = pillBg(if (keepScreen) activeBg else surCol, 20, if (keepScreen) emerald else lineCol)
-                      keepLbl.setTextColor(if (keepScreen) emerald else fgCol)
+                      keepRow.background = pillBg(surCol, 20, if (keepScreen) emerald else lineCol)
+                      keepLbl.setTextColor(fgCol)
                       keepDot.background = GradientDrawable().apply {
                           shape = GradientDrawable.OVAL
                           if (keepScreen) {
