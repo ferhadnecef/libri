@@ -3198,12 +3198,12 @@ jobs:
             background:var(--card);color:var(--fg);font-size:14px;font-family:inherit}
           .searchbar button{padding:7px 12px;border-radius:99px;border:1px solid var(--line);background:var(--card);color:var(--fg);font-size:13px}
           .wrap{max-width:var(--wd);width:100%;margin:0 auto;padding:14px 12px}
-          .hero{border:1px solid var(--line);border-radius:20px;padding:16px 18px;margin-bottom:14px;background:var(--card)}
-          .hero h1{margin:0 0 6px;font-size:1.35em;color:var(--ac);line-height:1.45}
-          .hero .au{color:var(--fg);font-weight:700;font-size:.92em}
-          .hero .me{color:var(--mut);font-size:.75em;margin-top:6px;font-family:system-ui,sans-serif}
-          .resume-ban{display:none;align-items:center;justify-content:space-between;gap:10px;padding:12px 14px;border-radius:18px;
-            background:var(--card);border:1px solid var(--ac);margin-bottom:14px;font-family:system-ui,sans-serif;cursor:pointer}
+          .hero{border:1px solid var(--line);border-radius:16px;padding:10px 14px;margin-bottom:10px;background:var(--card)}
+          .hero h1{margin:0 0 2px;font-size:1.05em;color:var(--ac);line-height:1.3}
+          .hero .au{color:var(--fg);font-weight:600;font-size:.8em;display:inline}
+          .hero .me{color:var(--mut);font-size:.72em;margin-top:0;display:inline;margin-inline-start:8px;font-family:system-ui,sans-serif}
+          .resume-ban{display:none;align-items:center;justify-content:space-between;gap:10px;padding:10px 14px;border-radius:16px;
+            background:var(--card);border:1px solid var(--ac);margin-bottom:10px;font-family:system-ui,sans-serif;cursor:pointer}
           .resume-ban.show{display:flex}
           .vol-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(145px,1fr));gap:10px;margin-top:10px}
           .vol-card{min-width:0;border:1px solid var(--line);border-radius:16px;padding:12px;background:var(--card);cursor:pointer;text-align:center;display:flex;flex-direction:column;justify-content:center;user-select:none;-webkit-user-select:none;transition:transform .12s,opacity .12s,border-color .15s}
@@ -3540,6 +3540,25 @@ jobs:
             return d;
           }
           function saveFldData(d){try{localStorage.setItem(FLDK,JSON.stringify(d))}catch(e){}}
+          function openNewFolderModal(assignVolId){
+            var b=g('fldDlgBody');
+            g('fldDlgTitle').textContent='مجلد جديد';
+            b.innerHTML='<input id="newFldInp" type="text" placeholder="اسم المجلد…" style="width:100%;box-sizing:border-box;padding:10px 12px;border-radius:12px;border:1px solid var(--line);background:var(--sur);color:var(--fg);font-size:14px;outline:none;margin-bottom:10px"><button class="pill-btn" id="newFldOk" style="width:100%;background:var(--ac);border-color:var(--ac);color:#042016">إنشاء</button>';
+            function submitFld(){
+              var nm=(g('newFldInp').value||'').trim();
+              if(!nm)return;
+              var d=loadFldData();
+              if(d.custom.indexOf(nm)<0)d.custom.push(nm);
+              if(assignVolId)d.assign[assignVolId]=nm;
+              saveFldData(d);
+              g('fldBg').classList.remove('open');
+              renderVolGrid();
+            }
+            g('newFldOk').onclick=submitFld;
+            g('newFldInp').onkeydown=function(e){if(e.key==='Enter'||e.keyCode===13)submitFld()};
+            g('fldBg').classList.add('open');
+            setTimeout(function(){try{g('newFldInp').focus()}catch(e){}},60);
+          }
           function openFolderPicker(volId){
             var d=loadFldData(), b=g('fldDlgBody');
             g('fldDlgTitle').textContent='نقل إلى مجلد';
@@ -3562,15 +3581,7 @@ jobs:
             mk.className='fld-opt';
             mk.style.color='var(--ac)';
             mk.textContent='+ إنشاء مجلد جديد';
-            mk.onclick=function(){
-              var nm=(prompt('اسم المجلد الجديد:')||'').trim();
-              if(!nm)return;
-              if(d.custom.indexOf(nm)<0)d.custom.push(nm);
-              d.assign[volId]=nm;
-              saveFldData(d);
-              g('fldBg').classList.remove('open');
-              renderVolGrid();
-            };
+            mk.onclick=function(){openNewFolderModal(volId)};
             b.appendChild(mk);
             g('fldBg').classList.add('open');
           }
@@ -3813,11 +3824,7 @@ jobs:
                 renderVolGrid();
               };
               if(g('newFldBtn'))g('newFldBtn').onclick=function(){
-                var nm=(prompt('اسم المجلد الجديد:')||'').trim();
-                if(!nm)return;
-                var d=loadFldData();
-                if(d.custom.indexOf(nm)<0){d.custom.push(nm);saveFldData(d);}
-                renderVolGrid();
+                openNewFolderModal(null);
               };
               g('sortModeBtn').onclick=function(){
                 sortMode=!sortMode;
@@ -3935,6 +3942,7 @@ jobs:
           if(!isMultiVol && !window.LibriNative) g('backLib').style.display='none';
           g('backLib').onclick=function(){
             if(isMultiVol && curVol>0){showHome()}
+            else if(isMultiVol && curFolder){curFolder=null;renderVolGrid();scrollTo(0,0)}
             else if(window.LibriNative){window.LibriNative.goLibrary()}
           };
           g('topBtn').onclick=function(){scrollTo({top:0,behavior:'smooth'})};
@@ -4250,10 +4258,12 @@ jobs:
           });
 
           window.appGoBack=function(){
+            if(g('fldBg')&&g('fldBg').classList.contains('open')){g('fldBg').classList.remove('open');return true}
             if(g('srchBg').classList.contains('open')){g('srchBg').classList.remove('open');return true}
             if(g('sheetBg').classList.contains('open')){g('sheetBg').classList.remove('open');return true}
             if(g('favBg').classList.contains('open')){g('favBg').classList.remove('open');return true}
             if(g('histBg').classList.contains('open')){g('histBg').classList.remove('open');return true}
+            if(isMultiVol && curVol===0 && curFolder){curFolder=null;renderVolGrid();scrollTo(0,0);return true}
             if(returnFromNote())return true;
             if(window.__fromBookSearch){window.__fromBookSearch=false;g('srchBg').classList.add('open');return true}
             if(g('searchbar').classList.contains('open')){g('searchbar').classList.remove('open');g('btnSearch').classList.remove('on');return true}
