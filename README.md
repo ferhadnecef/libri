@@ -14,7 +14,7 @@
 </p>
 
 **Libri** — лёгкий оффлайн-загрузчик и читалка книг с `ablibrary.net` в стиле **Emerald (`#10B981`)**.  
-Сохраняет книги в кроссплатформенные `HTML`-файлы, которые работают без интернета на Android, Windows, macOS, Linux и iOS.
+Сохраняет книги в кроссплатформенные `HTML`-файлы, которые работают на Android, Windows, macOS, Linux и iOS.
 
 📦 **Скачать APK:** [Releases](https://github.com/ferhadnecef/libri/releases/latest) · 🌐 **Каталог приложений:** [ferhadnecef.github.io](https://ferhadnecef.github.io/)
 
