@@ -3284,7 +3284,7 @@ jobs:
           .appbar{position:sticky;top:0;z-index:30;display:flex;align-items:center;gap:6px;padding:10px 10px;
             background:rgba(12,18,15,.88);border-bottom:1px solid var(--line);transition:transform .28s cubic-bezier(0.2,0,0,1);will-change:transform}
           html[data-theme="light"] .appbar{background:rgba(251,250,247,.92)}
-          html[data-theme="glass"] .appbar{background:rgba(12,16,14,.78);backdrop-filter:blur(14px);-webkit-backdrop-filter:blur(14px)}
+          html[data-theme="glass"] .appbar{background:rgba(12,16,14,.78);backdrop-filter:blur(8px);-webkit-backdrop-filter:blur(8px);will-change:transform}
           .appbar.hide{display:none}
           .appbar .ttl-pill{flex:1;padding:7px 12px;border-radius:99px;background:var(--sur);border:1px solid var(--line);
             font-size:13px;font-weight:700;color:var(--fg);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;cursor:pointer}
@@ -3330,7 +3330,7 @@ jobs:
           .fld-dlg{width:min(340px,92vw);background:var(--card);border:1px solid var(--line);border-radius:20px;padding:16px;font-family:system-ui,sans-serif}
           .fld-dlg h4{margin:0 0 10px;font-size:16px;color:var(--ac)}
           .fld-opt{width:100%;text-align:right;border:1px solid var(--line);background:var(--sur);color:var(--fg);border-radius:12px;padding:9px 12px;margin-bottom:6px;font-size:13px;font-weight:600;cursor:pointer}
-          .leaf{border-bottom:1px solid var(--line);padding:12px 4px 18px;margin-bottom:10px;content-visibility:auto;contain-intrinsic-size:auto 420px}
+          .leaf{border-bottom:1px solid var(--line);padding:12px 4px 18px;margin-bottom:10px;contain:layout style}
           .folio{display:inline-block;font-size:11px;font-family:system-ui,sans-serif;color:var(--ac);background:var(--ac-soft);
             border:1px solid rgba(52,211,153,.28);border-radius:99px;padding:2px 10px;margin-bottom:8px;font-weight:700}
           .mt{margin:.35em 0;text-align:var(--align)}
@@ -3350,7 +3350,7 @@ jobs:
             padding:18px 16px 28px;overflow-y:auto;font-family:system-ui,sans-serif;
             transform:translateX(-28px);transition:transform .28s cubic-bezier(0.2,0,0,1);will-change:transform}
           .drawer-bg.open .drawer{transform:translateX(0)}
-          html[data-theme="glass"] .drawer{background:rgba(18,22,20,.90);backdrop-filter:blur(14px);-webkit-backdrop-filter:blur(14px)}
+          html[data-theme="glass"] .drawer{background:rgba(18,22,20,.90);backdrop-filter:blur(10px);-webkit-backdrop-filter:blur(10px)}
           .dr-hd{display:flex;align-items:center;justify-content:space-between;margin-bottom:14px;gap:8px}
           .dr-hd h3{margin:0;font-size:17px;font-weight:700;color:var(--fg)}
           .th-row{display:flex;gap:8px;margin-bottom:18px}
@@ -3398,7 +3398,7 @@ jobs:
           .page-pill.m2{border:3px solid var(--ac)}
           .page-pill .pc{color:var(--ac)}
           .page-pill .pt{color:var(--mut);font-weight:600}
-          html[data-theme="glass"] .page-pill{background:rgba(16,22,19,.84);backdrop-filter:blur(14px);-webkit-backdrop-filter:blur(14px)}
+          html[data-theme="glass"] .page-pill{background:rgba(16,22,19,.84);backdrop-filter:blur(8px);-webkit-backdrop-filter:blur(8px);will-change:transform}
           </style></head><body>
           <div class="appbar" id="appbar">
             <button class="ibtn" id="backLib" title="Библиотека">←</button>
@@ -3707,8 +3707,25 @@ jobs:
           }
           var dragState=null, justDragged=false, scrollRaf=0;
           function stopAutoScroll(){if(scrollRaf){cancelAnimationFrame(scrollRaf);scrollRaf=0}}
+          function onPreDragMove(e){
+            if(!dragState||dragState.active)return;
+            var t=e.touches[0];if(!t)return;
+            if(Math.hypot(t.clientX-dragState.sx,t.clientY-dragState.sy)>10){
+              clearTimeout(dragState.timer);
+              document.removeEventListener('touchmove',onPreDragMove);
+              dragState=null;
+            }
+          }
+          function onDragMove(e){
+            if(!dragState||!dragState.active)return;
+            var t=e.touches[0];if(!t)return;
+            e.preventDefault();
+            updateDragAt(t.clientX,t.clientY);
+          }
           function endDrag(commit){
             stopAutoScroll();
+            document.removeEventListener('touchmove',onPreDragMove);
+            document.removeEventListener('touchmove',onDragMove);
             if(!dragState)return;
             clearTimeout(dragState.timer);
             if(dragState.ghost&&dragState.ghost.parentNode)dragState.ghost.parentNode.removeChild(dragState.ghost);
@@ -3771,20 +3788,8 @@ jobs:
               stopAutoScroll();
             }
           }
-          document.addEventListener('touchmove',function(e){
-            if(!dragState)return;
-            var t=e.touches[0];if(!t)return;
-            if(!dragState.active){
-              if(Math.hypot(t.clientX-dragState.sx,t.clientY-dragState.sy)>10){
-                clearTimeout(dragState.timer);dragState=null;
-              }
-              return;
-            }
-            e.preventDefault();
-            updateDragAt(t.clientX,t.clientY);
-          },{passive:false});
-          document.addEventListener('touchend',function(){endDrag(true)});
-          document.addEventListener('touchcancel',function(){endDrag(false)});
+          document.addEventListener('touchend',function(){endDrag(true)},{passive:true});
+          document.addEventListener('touchcancel',function(){endDrag(false)},{passive:true});
           function renderVolGrid(){
             var grid=g('volGrid'), crumb=g('volCrumb'), crumbTxt=g('volCrumbTxt');
             grid.innerHTML='';
@@ -3837,9 +3842,12 @@ jobs:
                   ox:tc.clientX-rect.left,oy:tc.clientY-rect.top,
                   w:rect.width,active:false,ghost:null,scrollDir:0,timer:0
                 };
+                document.addEventListener('touchmove',onPreDragMove,{passive:true});
                 dragState.timer=setTimeout(function(){
                   if(!dragState||dragState.card!==c)return;
                   dragState.active=true;
+                  document.removeEventListener('touchmove',onPreDragMove);
+                  document.addEventListener('touchmove',onDragMove,{passive:false});
                   var gh=c.cloneNode(true);
                   gh.className='vol-drag-ghost';
                   gh.style.width=dragState.w+'px';
