@@ -2771,22 +2771,32 @@ jobs:
                       textSize = 15f
                       gravity = Gravity.CENTER
                       setTextColor(fgCol)
-                      layoutParams = LinearLayout.LayoutParams(0, dp(40), 1f)
+                      background = pillBg(surCol, 20, lineCol)
+                      layoutParams = LinearLayout.LayoutParams(0, dp(40), 1f).apply { marginEnd = dp(6) }
+                      setOnClickListener { curFs = 16; text = "$curFs" }
                   }
                   val bMinus = Button(this).apply {
                       text = "A-"
                       isAllCaps = false
                       setTextColor(fgCol)
+                      minHeight = 0
+                      minimumHeight = 0
+                      stateListAnimator = null
+                      setPadding(0, 0, 0, 0)
                       background = pillBg(surCol, 20, lineCol)
-                      layoutParams = LinearLayout.LayoutParams(dp(56), dp(40))
+                      layoutParams = LinearLayout.LayoutParams(0, dp(40), 1f).apply { marginEnd = dp(6) }
                       setOnClickListener { curFs = (curFs - 1).coerceAtLeast(12); fsVal.text = "$curFs" }
                   }
                   val bPlus = Button(this).apply {
                       text = "A+"
                       isAllCaps = false
                       setTextColor(fgCol)
+                      minHeight = 0
+                      minimumHeight = 0
+                      stateListAnimator = null
+                      setPadding(0, 0, 0, 0)
                       background = pillBg(surCol, 20, lineCol)
-                      layoutParams = LinearLayout.LayoutParams(dp(56), dp(40))
+                      layoutParams = LinearLayout.LayoutParams(0, dp(40), 1f)
                       setOnClickListener { curFs = (curFs + 1).coerceAtMost(22); fsVal.text = "$curFs" }
                   }
                   fsRow.addView(bMinus)
