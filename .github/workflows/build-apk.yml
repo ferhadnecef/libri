@@ -228,7 +228,7 @@ jobs:
               val themeLbl get() = t("Тема", "Tema", "المظهر")
               val thAuto get() = t("Авто", "Avto", "تلقائي")
               val thAmoled get() = "AMOLED"
-              val thSystem get() = t("Системная", "Sistem", "النظام")
+              val thGlass get() = t("Стекло", "Şüşə", "زجاج")
               val fontLbl get() = t("Размер шрифта", "Şrift ölçüsü", "حجم الخط")
               val repoLink get() = t("Репозиторий на GitHub", "GitHub repozitoriyası", "مستودع GitHub")
               val backupLbl get() = t("Резервная копия (ZIP)", "Ehtiyat nüsxə (ZIP)", "النسخ الاحتياطي (ZIP)")
@@ -1305,47 +1305,46 @@ jobs:
               }
 
               private fun effectiveDark(): Boolean = when (uiTheme()) {
-                  "amoled" -> true
+                  "amoled", "glass" -> true
                   else -> isDarkMode()
               }
-
-              private fun sysResColor(resId: Int, fallback: Int): Int =
-                  if (Build.VERSION.SDK_INT >= 31) runCatching { resources.getColor(resId, theme) }.getOrDefault(fallback) else fallback
 
               private fun uiPalette(): IntArray {
                   val themeMode = uiTheme()
                   val dark = effectiveDark()
-                  if (themeMode == "system") {
-                      val bg = if (dark) sysResColor(android.R.color.system_neutral1_900, Color.parseColor("#121212"))
-                               else sysResColor(android.R.color.system_neutral1_50, Color.parseColor("#FAFAFA"))
-                      val sur = if (dark) sysResColor(android.R.color.system_neutral1_800, Color.parseColor("#1E1E1E"))
-                                else Color.WHITE
-                      val fg = if (dark) sysResColor(android.R.color.system_neutral1_50, Color.parseColor("#F5F5F5"))
-                               else sysResColor(android.R.color.system_neutral1_900, Color.parseColor("#1C1B1F"))
-                      val mut = if (dark) sysResColor(android.R.color.system_neutral2_200, Color.parseColor("#A8A8A8"))
-                                else sysResColor(android.R.color.system_neutral2_700, Color.parseColor("#666666"))
-                      val line = if (dark) sysResColor(android.R.color.system_neutral2_700, Color.parseColor("#2E2E2E"))
-                                 else sysResColor(android.R.color.system_neutral2_200, Color.parseColor("#E0E0E0"))
-                      val ac = if (dark) sysResColor(android.R.color.system_accent1_300, Color.parseColor("#60A5FA"))
-                               else sysResColor(android.R.color.system_accent1_600, Color.parseColor("#2563EB"))
-                      return intArrayOf(bg, sur, fg, mut, line, ac)
+                  val isGlass = themeMode == "glass"
+                  val bg = when {
+                      isGlass -> Color.argb(150, 5, 11, 8)
+                      dark || themeMode == "amoled" -> Color.parseColor("#000000")
+                      else -> Color.parseColor("#FBFAF7")
                   }
-                  val bg = Color.parseColor(if (dark || themeMode == "amoled") "#000000" else "#FBFAF7")
-                  val sur = Color.parseColor(if (dark) "#0F1512" else "#FFFFFF")
+                  val sur = when {
+                      isGlass -> Color.argb(185, 13, 23, 18)
+                      dark -> Color.parseColor("#0F1512")
+                      else -> Color.parseColor("#FFFFFF")
+                  }
                   val fg = Color.parseColor(if (dark) "#ECFDF5" else "#1D1D1B")
                   val mut = Color.parseColor(if (dark) "#8EA398" else "#6B6A63")
-                  val line = Color.parseColor(if (dark) "#1E2D26" else "#DCD8CC")
+                  val line = when {
+                      isGlass -> Color.argb(75, 52, 211, 153)
+                      dark -> Color.parseColor("#1E2D26")
+                      else -> Color.parseColor("#DCD8CC")
+                  }
                   val ac = Color.parseColor("#10B981")
                   return intArrayOf(bg, sur, fg, mut, line, ac)
               }
 
-              private fun hexRgb(c: Int): String = String.format(java.util.Locale.US, "#%06X", 0xFFFFFF and c)
-
               override fun onCreate(b: Bundle?) {
                   super.onCreate(b)
                   syncKeepScreenOn()
+                  val themeMode = uiTheme()
                   val dark = effectiveDark()
                   val fs = uiFs()
+                  val isGlass = themeMode == "glass"
+                  if (isGlass) {
+                      window.addFlags(WindowManager.LayoutParams.FLAG_SHOW_WALLPAPER)
+                      window.setBackgroundDrawableResource(android.R.color.transparent)
+                  }
                   val pal = uiPalette()
                   val bgCol = pal[0]
                   val surCol = pal[1]
@@ -1354,7 +1353,7 @@ jobs:
                   val lineCol = pal[4]
                   val emerald = pal[5]
 
-                  applyBars(bgCol, !dark)
+                  applyBars(if (isGlass) Color.argb(170, 5, 11, 8) else bgCol, !dark)
 
                   val panel = LinearLayout(this).apply {
                       orientation = LinearLayout.VERTICAL
@@ -1606,15 +1605,8 @@ jobs:
                                   val pEsc = JSONObject.quote(pp)
                                   "setTimeout(function(){window.__fromGlobalSearch=true;var pv=$pv,pp=$pEsc,pq=$qEsc;if(typeof openVolume==='function'&&typeof isMultiVol!=='undefined'&&isMultiVol&&pv>0){openVolume(pv,0,pp)}else{var pe=document.getElementById(pp);if(pe)pe.scrollIntoView({block:'center'})}if(pq&&typeof nz==='function'){setTimeout(function(){var nq=nz(pq.trim());var scope=document.getElementById(pp)||document.getElementById('readArea');if(scope){var els=scope.querySelectorAll('.mt,.rub,.bayt,.ep');for(var i=0;i<els.length;i++){if(nz(els[i].textContent).indexOf(nq)>=0){els[i].classList.add('hit');els[i].scrollIntoView({block:'center'});break}}}},120)}},80);"
                               } else ""
-                              val sysPalJs = if (uiTheme() == "system") {
-                                  val pal = uiPalette()
-                                  val ac = pal[5]
-                                  val acSoft = "rgba(${Color.red(ac)},${Color.green(ac)},${Color.blue(ac)},0.16)"
-                                  val appBg = "rgba(${Color.red(pal[0])},${Color.green(pal[0])},${Color.blue(pal[0])},0.94)"
-                                  "var r=document.documentElement.style;r.setProperty('--sys-bg','${hexRgb(pal[0])}');r.setProperty('--sys-card','${hexRgb(pal[1])}');r.setProperty('--sys-sur','${hexRgb(pal[1])}');r.setProperty('--sys-fg','${hexRgb(pal[2])}');r.setProperty('--sys-mut','${hexRgb(pal[3])}');r.setProperty('--sys-line','${hexRgb(pal[4])}');r.setProperty('--sys-ac','${hexRgb(ac)}');r.setProperty('--sys-ac-soft','$acSoft');r.setProperty('--sys-appbar','$appBg');"
-                              } else ""
                               view?.evaluateJavascript(
-                                  "(function(){var s=document.createElement('style');s.textContent='.wrap{width:100%!important}.hit{outline:2px solid var(--ac)!important;outline-offset:3px!important;background:var(--ac-soft)!important;color:var(--fg)!important;border-radius:10px!important;padding:4px 8px!important}';document.head.appendChild(s);${sysPalJs}if(!window.__libriW){window.__libriW=1;var oa=window.apply;if(typeof oa==='function'){window.apply=function(){oa();if(window.S){var w=+S.wd;document.documentElement.style.setProperty('--wd',w>=980?'100%':(w<=560?'min(520px,78%)':'min(740px,92%)'))}};window.apply()}}$jumpJs})()"
+                                  "(function(){var s=document.createElement('style');s.textContent='.wrap{width:100%!important}.hit{outline:2px solid var(--ac)!important;outline-offset:3px!important;background:var(--ac-soft)!important;color:var(--fg)!important;border-radius:10px!important;padding:4px 8px!important}';document.head.appendChild(s);if(!window.__libriW){window.__libriW=1;var oa=window.apply;if(typeof oa==='function'){window.apply=function(){oa();if(window.S){var w=+S.wd;document.documentElement.style.setProperty('--wd',w>=980?'100%':(w<=560?'min(520px,78%)':'min(740px,92%)'))}};window.apply()}}$jumpJs})()"
                               ) {
                                   if (web.visibility == View.VISIBLE) {
                                       val ease = android.view.animation.PathInterpolator(0.2f, 0f, 0f, 1f)
@@ -2822,7 +2814,7 @@ jobs:
 
               private fun showUiSettingsDialog() {
                   val sp = getSharedPreferences("libri_ui", MODE_PRIVATE)
-                  var curTheme = if (uiTheme() == "glass") "system" else uiTheme()
+                  var curTheme = if (uiTheme() == "system") "glass" else uiTheme()
                   var curFs = uiFs().toInt()
                   val pal = uiPalette()
                   val surCol = pal[1]
@@ -2841,7 +2833,7 @@ jobs:
                       setPadding(0, 0, 0, dp(6))
                   })
                   val thRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
-                  val thSpecs = listOf(Triple("auto", 5, L.thAuto), Triple("amoled", 6, L.thAmoled), Triple("system", 7, L.thSystem))
+                  val thSpecs = listOf(Triple("auto", 5, L.thAuto), Triple("amoled", 6, L.thAmoled), Triple("glass", 7, L.thGlass))
                   val thBtns = mutableMapOf<String, Pair<Int, ImageButton>>()
                   fun refreshTh() {
                       for ((k, pair) in thBtns) {
@@ -3277,7 +3269,7 @@ jobs:
           <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
           <meta name="libri-tpl" content="__TPL_VER__">
           <meta name="libri-ids" content="__IDS_LABEL__">
-          <title>__TITLE__</title><script>(function(){try{var p=JSON.parse(localStorage.getItem('libri_prefs_v3')||'{}');var t=p.theme||'auto';if(t==='glass')t='system';if(t==='auto')t=matchMedia('(prefers-color-scheme:dark)').matches?'dark':'light';document.documentElement.setAttribute('data-theme',t)}catch(e){}})()</script><style>
+          <title>__TITLE__</title><script>(function(){try{var p=JSON.parse(localStorage.getItem('libri_prefs_v3')||'{}');var t=p.theme||'auto';if(t==='system')t='glass';if(t==='auto')t=matchMedia('(prefers-color-scheme:dark)').matches?'dark':'light';document.documentElement.setAttribute('data-theme',t)}catch(e){}})()</script><style>
           @font-face{font-family:'LibriBook';src:url('data:font/woff2;base64,__FONT_AMIRI__') format('woff2');font-display:swap}
           @font-face{font-family:'LibriSimple';src:url('data:font/woff2;base64,__FONT_CAIRO__') format('woff2');font-display:swap}
           :root{
@@ -3287,7 +3279,7 @@ jobs:
             --bg:#fbfaf7;--fg:#1d1d1b;--mut:#6b6a63;--ac:#10b981;--ac-soft:rgba(16,185,129,.12);
             --line:#dcd8cc;--sur:#f2efe7;--card:#ffffff;--pill-on:#111827;--hl:#fde68a;--hl-bg:rgba(253,224,71,.42);
           }
-          html[data-theme="dark"],html[data-theme="amoled"]{color-scheme:dark;--hl-bg:rgba(250,204,21,.26)}
+          html[data-theme="dark"],html[data-theme="amoled"],html[data-theme="glass"]{color-scheme:dark;--hl-bg:rgba(250,204,21,.26)}
           .hl-mark{background:var(--hl-bg);color:inherit;border-radius:999px;padding:3px 12px;box-decoration-break:clone;-webkit-box-decoration-break:clone}
           html[data-theme="dark"]{
             --bg:#0d1210;--fg:#e6ece9;--mut:#8ea398;--ac:#34d399;--ac-soft:rgba(52,211,153,.14);
@@ -3297,20 +3289,9 @@ jobs:
             --bg:#000000;--fg:#eceef0;--mut:#8e969d;--ac:#34d399;--ac-soft:rgba(52,211,153,.15);
             --line:#1a221e;--sur:#0a0a0a;--card:#060907;--pill-on:#000000;--hl:#3f330d;
           }
-          html[data-theme="system"]{
-            color-scheme:light dark;
-            --bg:var(--sys-bg,#fafafa);--fg:var(--sys-fg,#1c1b1f);--mut:var(--sys-mut,#666666);
-            --ac:var(--sys-ac,#2563eb);--ac-soft:var(--sys-ac-soft,rgba(37,99,235,.14));
-            --line:var(--sys-line,#e0e0e0);--sur:var(--sys-sur,#f0f0f0);--card:var(--sys-card,#ffffff);
-            --pill-on:#ffffff;--hl:#fde68a;--hl-bg:rgba(253,224,71,.42);
-          }
-          @media (prefers-color-scheme:dark){
-            html[data-theme="system"]{
-              --bg:var(--sys-bg,#121212);--fg:var(--sys-fg,#f5f5f5);--mut:var(--sys-mut,#a8a8a8);
-              --ac:var(--sys-ac,#60a5fa);--ac-soft:var(--sys-ac-soft,rgba(96,165,250,.16));
-              --line:var(--sys-line,#2e2e2e);--sur:var(--sys-sur,#1e1e1e);--card:var(--sys-card,#1e1e1e);
-              --pill-on:#0b0b0b;--hl:#4a3c10;--hl-bg:rgba(250,204,21,.26);
-            }
+          html[data-theme="glass"]{
+            --bg:#050a08;--fg:#f2f7f4;--mut:#8fa59b;--ac:#34d399;--ac-soft:rgba(52,211,153,.14);
+            --line:rgba(255,255,255,.12);--sur:rgba(255,255,255,.07);--card:rgba(16,22,19,.86);--pill-on:#060908;--hl:#3f330d;
           }
           *{box-sizing:border-box}
           body{margin:0;background:var(--bg);color:var(--fg);font-size:var(--fs);line-height:var(--lh);
@@ -3318,8 +3299,7 @@ jobs:
           .appbar{position:sticky;top:0;z-index:30;display:flex;align-items:center;gap:6px;padding:10px 10px;
             background:rgba(12,18,15,.94);border-bottom:1px solid var(--line);transition:transform .28s cubic-bezier(0.2,0,0,1);will-change:transform}
           html[data-theme="light"] .appbar{background:rgba(251,250,247,.94)}
-          html[data-theme="system"] .appbar{background:var(--sys-appbar,rgba(250,250,250,.94))}
-          @media (prefers-color-scheme:dark){html[data-theme="system"] .appbar{background:var(--sys-appbar,rgba(18,18,18,.94))}}
+          html[data-theme="glass"] .appbar{background:rgba(12,16,14,.86)}
           .appbar.hide{display:none}
           .appbar .ttl-pill{flex:1;padding:7px 12px;border-radius:99px;background:var(--sur);border:1px solid var(--line);
             font-size:13px;font-weight:700;color:var(--fg);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;cursor:pointer}
@@ -3483,7 +3463,7 @@ jobs:
               <div class="th-row" id="themeSeg">
                 <button class="th-btn" data-v="auto"><span class="dot" style="background:linear-gradient(90deg,#fff 50%,#111 50%)"></span>تلقائي</button>
                 <button class="th-btn" data-v="amoled"><span class="dot" style="background:#000;border:1px solid #444"></span>AMOLED</button>
-                <button class="th-btn" data-v="system"><span class="dot" style="background:radial-gradient(#60a5fa,#1e3a8a)"></span>النظام</button>
+                <button class="th-btn" data-v="glass"><span class="dot" style="background:radial-gradient(#34d399,#064e3b)"></span>الزجاج</button>
               </div>
               <div class="lbl-row"><span>حجم النص</span><b id="vfsLbl">px 20</b></div>
               <div class="fs-row">
@@ -3564,7 +3544,7 @@ jobs:
           function g(i){return document.getElementById(i)}
           function sv(){try{localStorage.setItem(K,JSON.stringify(S))}catch(e){}}
           function toast(m){var t=g('toast');t.textContent=m;t.classList.add('show');setTimeout(function(){t.classList.remove('show')},1700)}
-          function resolveTheme(){if(S.theme==='glass')S.theme='system';if(S.theme==='auto')return matchMedia('(prefers-color-scheme:dark)').matches?'dark':'light';return S.theme}
+          function resolveTheme(){if(S.theme==='system')S.theme='glass';if(S.theme==='auto')return matchMedia('(prefers-color-scheme:dark)').matches?'dark':'light';return S.theme}
           function apply(){
             var rt=resolveTheme();
             document.documentElement.setAttribute('data-theme',rt);
