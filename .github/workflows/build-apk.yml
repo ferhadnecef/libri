@@ -230,7 +230,7 @@ jobs:
               val thAmoled get() = "AMOLED"
               val thGlass get() = t("Стекло", "Şüşə", "زجاج")
               val fontLbl get() = t("Размер шрифта", "Şrift ölçüsü", "حجم الخط")
-              val repoLink get() = t("Репозиторий на GitHub · ferhadnecef/libri", "GitHub repozitoriyası · ferhadnecef/libri", "مستودع GitHub · ferhadnecef/libri")
+              val repoLink get() = t("Репозиторий на GitHub", "GitHub repozitoriyası", "مستودع GitHub")
               val backupLbl get() = t("Резервная копия (ZIP)", "Ehtiyat nüsxə (ZIP)", "النسخ الاحتياطي (ZIP)")
               val backupExport get() = t("Экспорт ZIP", "ZIP ixrac", "تصدير ZIP")
               val backupRestore get() = t("Восстановить", "Bərpa et", "استعادة")
@@ -1503,20 +1503,6 @@ jobs:
                       orientation = LinearLayout.VERTICAL
                   }
 
-                  val btnRepo = Button(this).apply {
-                      text = L.repoLink
-                      isAllCaps = false
-                      textSize = 13f
-                      setTextColor(emerald)
-                      background = pillBg(surCol, 24, lineCol)
-                      layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, dp(48)).apply {
-                          topMargin = dp(12)
-                      }
-                      setOnClickListener {
-                          startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("https://github.com/ferhadnecef/libri")))
-                      }
-                  }
-
                   panel.addView(input)
                   panel.addView(btnRow)
                   panel.addView(cbMerge)
@@ -1525,7 +1511,6 @@ jobs:
                   panel.addView(status)
                   panel.addView(listHeader)
                   panel.addView(list)
-                  panel.addView(btnRepo)
 
                   val sv = ScrollView(this).apply {
                       setBackgroundColor(bgCol)
@@ -2913,28 +2898,38 @@ jobs:
                   }
                   box.addView(cbKeepScreen)
 
-                  box.addView(TextView(this).apply {
-                      text = L.aboutLbl
-                      textSize = 13f
+                  box.addView(Button(this).apply {
+                      text = L.repoLink
+                      isAllCaps = false
+                      textSize = 14f
                       setTextColor(fgCol)
-                      setPadding(0, dp(14), 0, dp(6))
+                      minHeight = 0
+                      minimumHeight = 0
+                      stateListAnimator = null
+                      background = pillBg(surCol, 20, lineCol)
+                      layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, dp(40)).apply {
+                          topMargin = dp(14)
+                      }
+                      setOnClickListener {
+                          startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("https://github.com/ferhadnecef/libri")))
+                      }
                   })
                   box.addView(TextView(this).apply {
                       text = L.aboutSourceDesc
                       textSize = 12f
                       setTextColor(if (dark) Color.parseColor("#8EA398") else Color.parseColor("#6B6A63"))
-                      setPadding(0, 0, 0, dp(8))
+                      setPadding(dp(4), dp(12), dp(4), dp(6))
                   })
                   box.addView(Button(this).apply {
                       text = L.openSiteBtn
                       isAllCaps = false
-                      textSize = 13f
+                      textSize = 14f
                       setTextColor(emerald)
                       minHeight = 0
                       minimumHeight = 0
                       stateListAnimator = null
                       background = pillBg(surCol, 20, lineCol)
-                      layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, dp(38))
+                      layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, dp(40))
                       setOnClickListener {
                           startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("https://ablibrary.net")))
                       }
