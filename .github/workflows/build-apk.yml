@@ -1237,7 +1237,17 @@ jobs:
                   }
 
               private fun applyFullscreen(hideStatusBar: Boolean) {
+                  if (Build.VERSION.SDK_INT >= 28) {
+                      window.attributes = window.attributes.apply {
+                          layoutInDisplayCutoutMode = if (hideStatusBar) {
+                              android.view.WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES
+                          } else {
+                              android.view.WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_DEFAULT
+                          }
+                      }
+                  }
                   if (Build.VERSION.SDK_INT >= 30) {
+                      window.setDecorFitsSystemWindows(!hideStatusBar)
                       window.insetsController?.let { c ->
                           if (hideStatusBar) {
                               c.hide(android.view.WindowInsets.Type.statusBars())
