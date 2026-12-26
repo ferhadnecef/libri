@@ -2091,8 +2091,10 @@ jobs:
                       return
                   }
 
+                  val isTabletLand = resources.configuration.smallestScreenWidthDp >= 600 &&
+                      resources.configuration.orientation == Configuration.ORIENTATION_LANDSCAPE
                   val selBgCol = if (dark) Color.parseColor("#133326") else Color.parseColor("#D1FAE5")
-                  for (f in fs) {
+                  fun buildBookRow(f: File): LinearLayout {
                       val isPinned = f.name in pinned
                       val isSelected = f.name in selectedFiles
                       val (bookTitle, bookIds) = readBookMeta(f)
@@ -2140,7 +2142,37 @@ jobs:
                       }
                       row.addView(titleTv)
                       row.addView(sizeTv)
-                      list.addView(row)
+                      return row
+                  }
+                  if (isTabletLand) {
+                      for (pair in fs.chunked(2)) {
+                          val hRow = LinearLayout(this).apply {
+                              orientation = LinearLayout.HORIZONTAL
+                              layoutParams = LinearLayout.LayoutParams(
+                                  LinearLayout.LayoutParams.MATCH_PARENT,
+                                  LinearLayout.LayoutParams.WRAP_CONTENT
+                              ).apply { bottomMargin = dp(8) }
+                          }
+                          val left = buildBookRow(pair[0]).apply {
+                              layoutParams = LinearLayout.LayoutParams(0, dp(56), 1f).apply { marginEnd = dp(8) }
+                          }
+                          hRow.addView(left)
+                          if (pair.size > 1) {
+                              val right = buildBookRow(pair[1]).apply {
+                                  layoutParams = LinearLayout.LayoutParams(0, dp(56), 1f)
+                              }
+                              hRow.addView(right)
+                          } else {
+                              hRow.addView(View(this).apply {
+                                  layoutParams = LinearLayout.LayoutParams(0, dp(56), 1f)
+                              })
+                          }
+                          list.addView(hRow)
+                      }
+                  } else {
+                      for (f in fs) {
+                          list.addView(buildBookRow(f))
+                      }
                   }
               }
 
@@ -3376,8 +3408,9 @@ jobs:
                           val webSp = getSharedPreferences("libri_web_kv", MODE_PRIVATE)
                           val stUrl = "https://api.github.com/repos/$repo/contents/state.json"
 
-                          // 1. Sync state.json (UI, pins, deletedBooks, webStorage)
+                          // 1. Sync state.json (UI, pins, bookMtimes, deletedBooks, webStorage)
                           var mergedDeleted = JSONObject()
+                          var rMtimesGlobal = JSONObject()
                           for (attempt in 0 until 3) {
                               val (rSha, rRaw) = ghGetJson(stUrl, token, sp, "$repo:st")
                               val rState = runCatching { JSONObject(rRaw) }.getOrDefault(JSONObject())
@@ -3401,19 +3434,64 @@ jobs:
                               }
 
                               // Merge pins
+                              val lPinSet = pinsSp.getStringSet("pinned", emptySet()).orEmpty()
+                              var lPinsTs = sp.getLong("pins_ts", 0L)
+                              if (lPinsTs == 0L && lPinSet.isNotEmpty()) {
+                                  lPinsTs = System.currentTimeMillis()
+                                  sp.edit().putLong("pins_ts", lPinsTs).apply()
+                              }
                               val lPins = JSONObject()
-                                  .put("items", JSONArray(pinsSp.getStringSet("pinned", emptySet()).orEmpty().sorted()))
-                                  .put("ts", sp.getLong("pins_ts", 0L))
+                                  .put("items", JSONArray(lPinSet.sorted()))
+                                  .put("ts", lPinsTs)
                               val rPins = rState.optJSONObject("pins")
-                              val bestPins = if (rPins != null && rPins.optLong("ts", 0L) > lPins.optLong("ts", 0L)) rPins else lPins
-                              if (bestPins === rPins) {
-                                  val arr = rPins.optJSONArray("items") ?: JSONArray()
+                              val rItems = rPins?.optJSONArray("items")
+                              val takeRemotePins = rPins != null && (
+                                  rPins.optLong("ts", 0L) > lPinsTs ||
+                                      (lPinSet.isEmpty() && lPinsTs == 0L && rItems != null && rItems.length() > 0)
+                              )
+                              val bestPins = if (takeRemotePins) rPins!! else lPins
+                              if (takeRemotePins) {
+                                  val arr = rItems ?: JSONArray()
                                   val set = LinkedHashSet<String>()
                                   for (i in 0 until arr.length()) set.add(arr.optString(i))
                                   pinsSp.edit().putStringSet("pinned", set).apply()
-                                  sp.edit().putLong("pins_ts", rPins.optLong("ts", 0L)).apply()
+                                  val newTs = maxOf(rPins!!.optLong("ts", 0L), 1L)
+                                  sp.edit().putLong("pins_ts", newTs).apply()
+                                  bestPins.put("ts", newTs)
                                   listChanged = true
                               }
+
+                              // Merge bookMtimes (preserves home-screen book order across devices)
+                              val curBooksMap = filesDir.listFiles().orEmpty()
+                                  .filter { it.name.startsWith("book") && it.name.endsWith(".html") }
+                                  .associateBy { it.name }
+                              val rMtimes = rState.optJSONObject("bookMtimes") ?: JSONObject()
+                              val mergedMtimes = JSONObject()
+                              val mKeys = LinkedHashSet<String>()
+                              curBooksMap.keys.forEach { mKeys.add(it) }
+                              rMtimes.keys().forEach { mKeys.add(it) }
+                              for (bk in mKeys) {
+                                  val lf = curBooksMap[bk]
+                                  val rm = rMtimes.optLong(bk, 0L)
+                                  val wasSynced = sp.getString("bsha_$bk", null) != null
+                                  val bmApplied = sp.getBoolean("bm_set_$bk", false)
+                                  if (lf != null && rm > 0L && wasSynced && !bmApplied) {
+                                      lf.setLastModified(rm)
+                                      sp.edit()
+                                          .putBoolean("bm_set_$bk", true)
+                                          .putString("bmeta_$bk", "${lf.lastModified()}:${lf.length()}")
+                                          .apply()
+                                      mergedMtimes.put(bk, rm)
+                                      listChanged = true
+                                  } else if (lf != null) {
+                                      val lm = lf.lastModified()
+                                      val chosen = if (rm > 0L && wasSynced && sp.getString("bmeta_$bk", null) == "${lm}:${lf.length()}") rm else lm
+                                      mergedMtimes.put(bk, chosen)
+                                  } else if (rm > 0L) {
+                                      mergedMtimes.put(bk, rm)
+                                  }
+                              }
+                              rMtimesGlobal = mergedMtimes
 
                               // Merge deletedBooks tombstones
                               val lDel = runCatching { JSONObject(sp.getString("deleted_books", "{}") ?: "{}") }.getOrDefault(JSONObject())
@@ -3454,6 +3532,7 @@ jobs:
                               val mergedState = JSONObject()
                                   .put("ui", bestUi)
                                   .put("pins", bestPins)
+                                  .put("bookMtimes", mergedMtimes)
                                   .put("deletedBooks", mergedDeleted)
                                   .put("webStorage", mergedWeb)
 
@@ -3505,9 +3584,12 @@ jobs:
                                       tmp.outputStream().use { out -> gis.copyTo(out) }
                                   }
                                   if (tmp.renameTo(localF)) {
+                                      val rm = rMtimesGlobal.optLong(name, 0L)
+                                      if (rm > 0L) localF.setLastModified(rm)
                                       sp.edit()
                                           .putString("bsha_$name", rSha)
                                           .putString("bmeta_$name", "${localF.lastModified()}:${localF.length()}")
+                                          .putBoolean("bm_set_$name", rm > 0L)
                                           .putLong("bts_$name", System.currentTimeMillis())
                                           .apply()
                                       listChanged = true
