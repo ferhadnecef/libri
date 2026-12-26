@@ -4217,18 +4217,29 @@ jobs:
               var target=item.t;if(!target)return;
               for(var i=0;i<els.length;i++){
                 var w=document.createTreeWalker(els[i],NodeFilter.SHOW_TEXT,null,false);
-                var n,done=false;
+                var n,segs=[],full='',curLen=0;
                 while((n=w.nextNode())){
-                  if(n.parentElement && n.parentElement.classList.contains('hl-mark'))continue;
-                  var pos=n.nodeValue.indexOf(target);
-                  if(pos>=0){
-                    var rng=document.createRange();
-                    rng.setStart(n,pos);rng.setEnd(n,pos+target.length);
-                    var mk=document.createElement('mark');mk.className='hl-mark';
-                    rng.surroundContents(mk);done=true;break;
-                  }
+                  if(n.parentElement && n.parentElement.closest('.hl-mark'))continue;
+                  var val=n.nodeValue||'';
+                  if(!val)continue;
+                  segs.push({node:n,start:curLen,end:curLen+val.length});
+                  full+=val;curLen+=val.length;
                 }
-                if(done)break;
+                var pos=full.indexOf(target);
+                if(pos>=0){
+                  var endPos=pos+target.length;
+                  for(var s=segs.length-1;s>=0;s--){
+                    var seg=segs[s];
+                    if(seg.end<=pos || seg.start>=endPos)continue;
+                    var ls=Math.max(0,pos-seg.start), le=Math.min(seg.node.nodeValue.length,endPos-seg.start);
+                    if(le<=ls)continue;
+                    var rng=document.createRange();
+                    rng.setStart(seg.node,ls);rng.setEnd(seg.node,le);
+                    var mk=document.createElement('mark');mk.className='hl-mark';
+                    rng.surroundContents(mk);
+                  }
+                  break;
+                }
               }
             });
           }
@@ -4936,7 +4947,7 @@ jobs:
             var hitMark=selInHighlight();
             if(hitMark){
               var mt=hitMark.textContent.trim();
-              arr=arr.filter(function(it){return !(it.p===pId && +it.v===+v && (it.t===mt || it.t===txt || mt.indexOf(it.t)>=0 || it.t.indexOf(txt)>=0))});
+              arr=arr.filter(function(it){return !(it.p===pId && +it.v===+v && (it.t===mt || it.t===txt || mt.indexOf(it.t)>=0 || it.t.indexOf(mt)>=0 || it.t.indexOf(txt)>=0))});
               try{localStorage.setItem(HLK,JSON.stringify(arr))}catch(e){}
               applyTash();sel.removeAllRanges();toast('تمت إزالة التظليل');
             }else{
