@@ -1235,6 +1235,7 @@ jobs:
               private val isSyncing = AtomicBoolean(false)
               @Volatile private var queuedSync = false
               @Volatile private var lastSilentSyncMs = 0L
+              @Volatile private var lastBooksSyncMs = 0L
               private var syncStatusTv: TextView? = null
               private var hasResumedOnce = false
 
@@ -1764,7 +1765,7 @@ jobs:
                           }
                           if (!running && savedFile != null) {
                               clearDeletedTombstone(savedFile.name)
-                              performSync(true)
+                              performSync(true, syncBooksNow = true)
                               open(savedFile)
                           }
                       }
@@ -1951,13 +1952,24 @@ jobs:
                   }
               }
 
-              private val bookMetaCache = HashMap<String, Pair<Long, Pair<String, String>>>()
+              private val bookMetaCache = HashMap<String, Pair<String, Pair<String, String>>>()
 
               private fun readBookMeta(f: File): Pair<String, String> {
-                  val key = f.absolutePath
-                  val lm = f.lastModified()
-                  bookMetaCache[key]?.let { (cachedLm, meta) ->
-                      if (cachedLm == lm) return meta
+                  val key = f.name
+                  val sig = "${f.lastModified()}:${f.length()}"
+                  bookMetaCache[key]?.let { (cachedSig, meta) ->
+                      if (cachedSig == sig) return meta
+                  }
+                  val metaSp = getSharedPreferences("libri_meta", MODE_PRIVATE)
+                  metaSp.getString(key, null)?.let { raw ->
+                      runCatching {
+                          val jo = JSONObject(raw)
+                          if (jo.optString("s") == sig) {
+                              val pair = Pair(jo.optString("t"), jo.optString("i"))
+                              bookMetaCache[key] = sig to pair
+                              return pair
+                          }
+                      }
                   }
                   val fallbackId = f.nameWithoutExtension.removePrefix("book").removeSuffix("_all")
                   val res = runCatching {
@@ -1974,7 +1986,11 @@ jobs:
                           } else Pair(fallbackId, fallbackId)
                       }
                   }.getOrNull() ?: Pair(fallbackId, fallbackId)
-                  bookMetaCache[key] = lm to res
+                  bookMetaCache[key] = sig to res
+                  metaSp.edit().putString(
+                      key,
+                      JSONObject().put("s", sig).put("t", res.first).put("i", res.second).toString()
+                  ).apply()
                   return res
               }
 
@@ -2396,7 +2412,7 @@ jobs:
                                   html = html.replaceFirst(Regex("<title>.*?</title>"), "<title>$escHtml</title>")
                                   html = html.replaceFirst(Regex("BTITLE='.*?'"), "BTITLE='$escJs'")
                                   f.writeText(html)
-                                  performSync(true)
+                                  performSync(true, syncBooksNow = true)
                               }
                           }
                           selectedFiles.clear()
@@ -2433,7 +2449,7 @@ jobs:
                       touchPinsTs()
                       selectedFiles.clear()
                       refresh()
-                      performSync(true)
+                      performSync(true, syncBooksNow = true)
                   }
                   if (pinnedCount > 0) {
                       val box = FrameLayout(this).apply { setPadding(dp(20), dp(6), dp(20), dp(4)) }
@@ -3394,7 +3410,7 @@ jobs:
                   }
               }
 
-              private fun performSync(silent: Boolean) {
+              private fun performSync(silent: Boolean, syncBooksNow: Boolean = !silent) {
                   val sp = getSharedPreferences("libri_sync", MODE_PRIVATE)
                   val token = sp.getString("gh_token", "")?.trim().orEmpty()
                   val repo = normalizeSyncRepo(sp.getString("gh_repo", "ferhadnecef/libri-sync") ?: "")
@@ -3550,8 +3566,12 @@ jobs:
                               if (putCode == 200 || putCode == 201) break
                           }
 
-                          // 2. Sync books/*.html.gz
-                          val remoteBooks = ghListBooksDir(repo, token)
+                          // 2. Sync books/*.html.gz (throttled on background resume unless forced)
+                          val nowBooksMs = System.currentTimeMillis()
+                          val shouldSyncBooks = syncBooksNow || lastBooksSyncMs == 0L || (nowBooksMs - lastBooksSyncMs >= 45_000L)
+                          if (shouldSyncBooks) {
+                              lastBooksSyncMs = nowBooksMs
+                              val remoteBooks = ghListBooksDir(repo, token)
                           val localBooks = filesDir.listFiles().orEmpty()
                               .filter { it.name.startsWith("book") && it.name.endsWith(".html") }
                               .associateBy { it.name }
@@ -3633,6 +3653,7 @@ jobs:
                                           .apply()
                                   }
                               }
+                          }
                           }
 
                           val nowTs = System.currentTimeMillis()
