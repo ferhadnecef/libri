@@ -1230,6 +1230,7 @@ jobs:
               private var lastSearchHits: List<SearchHit> = emptyList()
               private var lastSearchQuery: String = ""
               private var reopenSearchOnClose = false
+              @Volatile private var openToken = 0L
               private val syncExecutor = Executors.newSingleThreadExecutor()
               private val isSyncing = AtomicBoolean(false)
               @Volatile private var queuedSync = false
@@ -1908,6 +1909,7 @@ jobs:
               }
 
               private fun closeReader() {
+                  val closeToken = ++openToken
                   applyFullscreen(false)
                   val ease = android.view.animation.PathInterpolator(0.2f, 0f, 0f, 1f)
                   scrollPanel.visibility = View.VISIBLE
@@ -1923,6 +1925,7 @@ jobs:
                   web.animate().cancel()
                   web.animate().alpha(0f).scaleX(0.96f).scaleY(0.96f).translationY(dp(20).toFloat())
                       .setDuration(200L).setInterpolator(ease).withLayer().withEndAction {
+                          if (openToken != closeToken) return@withEndAction
                           web.visibility = View.GONE
                           web.scaleX = 1f
                           web.scaleY = 1f
@@ -2686,6 +2689,7 @@ jobs:
               }
 
               private fun upgradeBookShellIfNeeded(f: File) {
+                  if (f.length() > 15_000_000L) return
                   runCatching {
                       val tpl = assets.open("reader.html").bufferedReader().readText()
                       val curVer = Regex("<meta name=\"libri-tpl\" content=\"(\\d+)\">").find(tpl)?.groupValues?.get(1)?.toIntOrNull() ?: 0
@@ -2731,10 +2735,13 @@ jobs:
               }
 
               private fun open(f: File, vol: Int = 0, pageId: String? = null, query: String? = null) {
+                  val myToken = ++openToken
                   if (pageId == null) reopenSearchOnClose = false
                   pendingOpenVol = vol
                   pendingOpenPage = pageId
                   pendingOpenQuery = query
+                  scrollPanel.animate().cancel()
+                  scrollPanel.alpha = 0.65f
                   web.animate().cancel()
                   web.alpha = 0f
                   web.scaleX = 0.96f
@@ -2744,7 +2751,7 @@ jobs:
                   Thread {
                       upgradeBookShellIfNeeded(f)
                       runOnUiThread {
-                          if (web.visibility == View.VISIBLE) {
+                          if (openToken == myToken && web.visibility == View.VISIBLE) {
                               web.loadUrl("file://" + f.absolutePath)
                           }
                       }
@@ -3343,17 +3350,19 @@ jobs:
                   }
               }
 
-              private fun ghDownloadRaw(url: String, token: String): ByteArray {
+              private fun ghDownloadGunzipToFile(url: String, token: String, dest: File) {
                   val c = (URL(url).openConnection() as HttpURLConnection).apply {
                       requestMethod = "GET"
                       connectTimeout = 20000
-                      readTimeout = 30000
+                      readTimeout = 45000
                       setRequestProperty("Authorization", "token $token")
                       setRequestProperty("Accept", "application/vnd.github.raw")
                   }
-                  return try {
+                  try {
                       if (c.responseCode != 200) throw RuntimeException("GitHub raw ${c.responseCode}")
-                      c.inputStream.use { it.readBytes() }
+                      GZIPInputStream(c.inputStream.buffered()).use { gis ->
+                          dest.outputStream().buffered().use { out -> gis.copyTo(out) }
+                      }
                   } finally {
                       c.disconnect()
                   }
@@ -3578,11 +3587,8 @@ jobs:
                               val localF = File(filesDir, name)
                               val syncedSha = sp.getString("bsha_$name", null)
                               if (!localF.exists() || syncedSha != rSha) {
-                                  val gzBytes = ghDownloadRaw("https://api.github.com/repos/$repo/contents/books/$gzName", token)
                                   val tmp = File(filesDir, "$name.tmp")
-                                  GZIPInputStream(ByteArrayInputStream(gzBytes)).use { gis ->
-                                      tmp.outputStream().use { out -> gis.copyTo(out) }
-                                  }
+                                  ghDownloadGunzipToFile("https://api.github.com/repos/$repo/contents/books/$gzName", token, tmp)
                                   if (tmp.renameTo(localF)) {
                                       val rm = rMtimesGlobal.optLong(name, 0L)
                                       if (rm > 0L) localF.setLastModified(rm)
