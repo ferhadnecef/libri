@@ -1013,7 +1013,7 @@ jobs:
                   notifyState(true, initPct, "$prefix$title\n${L.downloading(1, total)}", null, forceNotif = true)
 
                   if (total > 1) {
-                      val pool = Executors.newFixedThreadPool(4)
+                      val pool = Executors.newFixedThreadPool(8)
                       try {
                           val futures = (2..total).map { p ->
                               pool.submit(Callable {
@@ -1029,7 +1029,6 @@ jobs:
                                   val done = doneCounter.incrementAndGet()
                                   val pct = ((done * 100) / total).coerceIn(0, 100)
                                   notifyState(true, pct, "$prefix$title\n${L.downloading(done, total, pct)}", null, forceNotif = (done == total))
-                                  Thread.sleep(40)
                                   chunk
                               })
                           }
@@ -1189,12 +1188,20 @@ jobs:
           import android.widget.ProgressBar
           import android.widget.ScrollView
           import android.widget.TextView
+          import android.text.InputType
+          import android.util.Base64
+          import java.io.ByteArrayInputStream
+          import java.io.ByteArrayOutputStream
           import java.io.File
           import java.net.HttpURLConnection
           import java.net.URL
           import java.text.SimpleDateFormat
           import java.util.Date
           import java.util.Locale
+          import java.util.concurrent.Executors
+          import java.util.concurrent.atomic.AtomicBoolean
+          import java.util.zip.GZIPInputStream
+          import java.util.zip.GZIPOutputStream
           import java.util.zip.ZipEntry
           import java.util.zip.ZipInputStream
           import java.util.zip.ZipOutputStream
@@ -1223,6 +1230,12 @@ jobs:
               private var lastSearchHits: List<SearchHit> = emptyList()
               private var lastSearchQuery: String = ""
               private var reopenSearchOnClose = false
+              private val syncExecutor = Executors.newSingleThreadExecutor()
+              private val isSyncing = AtomicBoolean(false)
+              @Volatile private var queuedSync = false
+              @Volatile private var lastSilentSyncMs = 0L
+              private var syncStatusTv: TextView? = null
+              private var hasResumedOnce = false
 
               private fun dp(v: Int): Int = TypedValue.applyDimension(
                   TypedValue.COMPLEX_UNIT_DIP, v.toFloat(), resources.displayMetrics
@@ -1605,26 +1618,26 @@ jobs:
                                   val pEsc = JSONObject.quote(pp)
                                   "setTimeout(function(){window.__fromGlobalSearch=true;var pv=$pv,pp=$pEsc,pq=$qEsc;if(typeof openVolume==='function'&&typeof isMultiVol!=='undefined'&&isMultiVol&&pv>0){openVolume(pv,0,pp)}else{var pe=document.getElementById(pp);if(pe)pe.scrollIntoView({block:'center'})}if(pq&&typeof nz==='function'){setTimeout(function(){var nq=nz(pq.trim());var scope=document.getElementById(pp)||document.getElementById('readArea');if(scope){var els=scope.querySelectorAll('.mt,.rub,.bayt,.ep');for(var i=0;i<els.length;i++){if(nz(els[i].textContent).indexOf(nq)>=0){els[i].classList.add('hit');els[i].scrollIntoView({block:'center'});break}}}},120)}},80);"
                               } else ""
-                              view?.evaluateJavascript(
-                                  "(function(){var s=document.createElement('style');s.textContent='.wrap{width:100%!important}.hit{outline:2px solid var(--ac)!important;outline-offset:3px!important;background:var(--ac-soft)!important;color:var(--fg)!important;border-radius:10px!important;padding:4px 8px!important}';document.head.appendChild(s);if(!window.__libriW){window.__libriW=1;var oa=window.apply;if(typeof oa==='function'){window.apply=function(){oa();if(window.S){var w=+S.wd;document.documentElement.style.setProperty('--wd',w>=980?'100%':(w<=560?'min(520px,78%)':'min(740px,92%)'))}};window.apply()}}$jumpJs})()"
-                              ) {
-                                  if (web.visibility == View.VISIBLE) {
-                                      val ease = android.view.animation.PathInterpolator(0.2f, 0f, 0f, 1f)
-                                      scrollPanel.animate().cancel()
-                                      scrollPanel.animate().alpha(0.6f).scaleX(0.97f).scaleY(0.97f)
-                                          .setDuration(240L).setInterpolator(ease).withLayer().start()
-                                      web.animate().cancel()
-                                      web.animate().alpha(1f).scaleX(1f).scaleY(1f).translationY(0f)
-                                          .setDuration(260L).setInterpolator(ease).withLayer().withEndAction {
-                                              if (web.alpha > 0.9f) {
-                                                  scrollPanel.visibility = View.GONE
-                                                  scrollPanel.alpha = 1f
-                                                  scrollPanel.scaleX = 1f
-                                                  scrollPanel.scaleY = 1f
-                                              }
-                                          }.start()
-                                  }
+                              if (web.visibility == View.VISIBLE) {
+                                  val ease = android.view.animation.PathInterpolator(0.2f, 0f, 0f, 1f)
+                                  scrollPanel.animate().cancel()
+                                  scrollPanel.animate().alpha(0.6f).scaleX(0.97f).scaleY(0.97f)
+                                      .setDuration(240L).setInterpolator(ease).withLayer().start()
+                                  web.animate().cancel()
+                                  web.animate().alpha(1f).scaleX(1f).scaleY(1f).translationY(0f)
+                                      .setDuration(260L).setInterpolator(ease).withLayer().withEndAction {
+                                          if (web.alpha > 0.9f) {
+                                              scrollPanel.visibility = View.GONE
+                                              scrollPanel.alpha = 1f
+                                              scrollPanel.scaleX = 1f
+                                              scrollPanel.scaleY = 1f
+                                          }
+                                      }.start()
                               }
+                              view?.evaluateJavascript(
+                                  "(function(){var s=document.createElement('style');s.textContent='.wrap{width:100%!important}.hit{outline:2px solid var(--ac)!important;outline-offset:3px!important;background:var(--ac-soft)!important;color:var(--fg)!important;border-radius:10px!important;padding:4px 8px!important}';document.head.appendChild(s);if(!window.__libriW){window.__libriW=1;var oa=window.apply;if(typeof oa==='function'){window.apply=function(){oa();if(window.S){var w=+S.wd;document.documentElement.style.setProperty('--wd',w>=980?'100%':(w<=560?'min(520px,78%)':'min(740px,92%)'))}};window.apply()}}$jumpJs})()",
+                                  null
+                              )
                           }
                       }
                       addJavascriptInterface(object {
@@ -1664,6 +1677,30 @@ jobs:
                                   }
                                   startActivity(Intent.createChooser(i, "مشاركة"))
                               }
+                          }
+
+                          @JavascriptInterface
+                          fun pullSyncedStorage(): String {
+                              val sp = getSharedPreferences("libri_web_kv", MODE_PRIVATE)
+                              val out = JSONObject()
+                              for ((k, v) in sp.all) {
+                                  if (k.startsWith("libri_") && v is String) {
+                                      runCatching {
+                                          val obj = JSONObject(v)
+                                          if (obj.has("v")) out.put(k, obj.optString("v", ""))
+                                      }
+                                  }
+                              }
+                              return out.toString()
+                          }
+
+                          @JavascriptInterface
+                          fun pushStorage(key: String, value: String?) {
+                              if (!key.startsWith("libri_")) return
+                              val sp = getSharedPreferences("libri_web_kv", MODE_PRIVATE)
+                              val obj = JSONObject().put("ts", System.currentTimeMillis())
+                              if (value != null) obj.put("v", value)
+                              sp.edit().putString(key, obj.toString()).apply()
                           }
                       }, "LibriNative")
                   }
@@ -1725,6 +1762,8 @@ jobs:
                               refresh()
                           }
                           if (!running && savedFile != null) {
+                              clearDeletedTombstone(savedFile.name)
+                              performSync(true)
                               open(savedFile)
                           }
                       }
@@ -1733,10 +1772,23 @@ jobs:
                       applyDownloadState(true, DownloadService.lastProgress, DownloadService.lastStatus)
                   }
                   refresh()
+                  performSync(true)
+              }
+
+              override fun onResume() {
+                  super.onResume()
+                  if (hasResumedOnce) performSync(true)
+                  hasResumedOnce = true
+              }
+
+              override fun onPause() {
+                  performSync(true)
+                  super.onPause()
               }
 
               override fun onDestroy() {
                   DownloadService.listener = null
+                  syncExecutor.shutdownNow()
                   super.onDestroy()
               }
 
@@ -2309,6 +2361,7 @@ jobs:
                                   html = html.replaceFirst(Regex("<title>.*?</title>"), "<title>$escHtml</title>")
                                   html = html.replaceFirst(Regex("BTITLE='.*?'"), "BTITLE='$escJs'")
                                   f.writeText(html)
+                                  performSync(true)
                               }
                           }
                           selectedFiles.clear()
@@ -2324,8 +2377,10 @@ jobs:
                   val allPinned = selectedFiles.all { it in cur }
                   if (allPinned) cur.removeAll(selectedFiles) else cur.addAll(selectedFiles)
                   sp.edit().putStringSet("pinned", cur).apply()
+                  touchPinsTs()
                   selectedFiles.clear()
                   refresh()
+                  performSync(true)
               }
 
               private fun deleteSelected() {
@@ -2333,13 +2388,17 @@ jobs:
                   val cur = sp.getStringSet("pinned", emptySet()).orEmpty().toMutableSet()
                   val pinnedCount = selectedFiles.count { it in cur }
                   val doDelete = {
+                      val now = System.currentTimeMillis()
                       for (name in selectedFiles) {
                           File(filesDir, name).delete()
                           cur.remove(name)
+                          markDeletedBook(name, now)
                       }
                       sp.edit().putStringSet("pinned", cur).apply()
+                      touchPinsTs()
                       selectedFiles.clear()
                       refresh()
+                      performSync(true)
                   }
                   if (pinnedCount > 0) {
                       val box = FrameLayout(this).apply { setPadding(dp(20), dp(6), dp(20), dp(4)) }
@@ -3002,6 +3061,10 @@ jobs:
                       setOnClickListener {
                           startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("https://github.com/ferhadnecef/libri")))
                       }
+                      setOnLongClickListener {
+                          showSyncSettingsDialog()
+                          true
+                      }
                   })
                   box.addView(TextView(this).apply {
                       text = L.aboutSourceDesc
@@ -3032,12 +3095,477 @@ jobs:
                               .putString("theme", curTheme)
                               .putInt("fs", curFs)
                               .putBoolean("keep_screen_on", keepScreen)
+                              .putLong("ui_ts", System.currentTimeMillis())
                               .apply()
+                          performSync(true)
                           recreate()
                       }
                       .setNegativeButton(L.cancel, null)
                       .create()
                   dlgRef.show()
+              }
+
+              private fun normalizeSyncRepo(raw: String): String {
+                  var r = raw.trim()
+                  if (r.startsWith("https://github.com/")) r = r.removePrefix("https://github.com/")
+                  else if (r.startsWith("http://github.com/")) r = r.removePrefix("http://github.com/")
+                  if (r.endsWith(".git")) r = r.dropLast(4)
+                  r = r.trimEnd('/')
+                  return r.ifEmpty { "ferhadnecef/libri-sync" }
+              }
+
+              private fun touchPinsTs() {
+                  getSharedPreferences("libri_sync", MODE_PRIVATE).edit()
+                      .putLong("pins_ts", System.currentTimeMillis()).apply()
+              }
+
+              private fun markDeletedBook(name: String, ts: Long) {
+                  val sp = getSharedPreferences("libri_sync", MODE_PRIVATE)
+                  val jo = runCatching { JSONObject(sp.getString("deleted_books", "{}") ?: "{}") }.getOrDefault(JSONObject())
+                  jo.put(name, ts)
+                  sp.edit().putString("deleted_books", jo.toString()).apply()
+              }
+
+              private fun clearDeletedTombstone(name: String) {
+                  val sp = getSharedPreferences("libri_sync", MODE_PRIVATE)
+                  val jo = runCatching { JSONObject(sp.getString("deleted_books", "{}") ?: "{}") }.getOrDefault(JSONObject())
+                  if (jo.has(name)) {
+                      jo.remove(name)
+                      sp.edit().putString("deleted_books", jo.toString()).apply()
+                  }
+              }
+
+              private fun showSyncSettingsDialog() {
+                  val sp = getSharedPreferences("libri_sync", MODE_PRIVATE)
+                  val pal = uiPalette()
+                  val surCol = pal[1]
+                  val fgCol = pal[2]
+                  val mutCol = pal[3]
+                  val lineCol = pal[4]
+                  val emerald = pal[5]
+
+                  val box = LinearLayout(this).apply {
+                      orientation = LinearLayout.VERTICAL
+                      setPadding(dp(18), dp(12), dp(18), dp(8))
+                  }
+                  val tokIn = EditText(this).apply {
+                      hint = "GitHub Token (ghp_... / github_pat_...)"
+                      inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PASSWORD
+                      setHintTextColor(mutCol)
+                      setTextColor(fgCol)
+                      textSize = 13.5f
+                      isSingleLine = true
+                      setPadding(dp(14), dp(10), dp(14), dp(10))
+                      background = pillBg(surCol, 18, lineCol)
+                  }
+                  val repoIn = EditText(this).apply {
+                      hint = "ferhadnecef/libri-sync"
+                      setText(sp.getString("gh_repo", "ferhadnecef/libri-sync"))
+                      setHintTextColor(mutCol)
+                      setTextColor(fgCol)
+                      textSize = 13.5f
+                      isSingleLine = true
+                      setPadding(dp(14), dp(10), dp(14), dp(10))
+                      background = pillBg(surCol, 18, lineCol)
+                      layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply {
+                          topMargin = dp(8)
+                      }
+                  }
+                  val stTv = TextView(this).apply {
+                      val hasTok = !sp.getString("gh_token", "").isNullOrBlank()
+                      val lastTs = sp.getLong("last_sync_ts", 0L)
+                      text = when {
+                          !hasTok -> "Token daxil edilməyib"
+                          lastTs > 0L -> "Son sinxronizasiya: " + SimpleDateFormat("dd.MM HH:mm", Locale.getDefault()).format(Date(lastTs))
+                          else -> "Token saxlanılıb · sinxronlaşdırılmayıb"
+                      }
+                      textSize = 12f
+                      setTextColor(if (hasTok && lastTs > 0L) emerald else mutCol)
+                      setPadding(dp(4), dp(10), dp(4), dp(6))
+                  }
+                  syncStatusTv = stTv
+                  box.addView(tokIn)
+                  box.addView(repoIn)
+                  box.addView(stTv)
+
+                  val dlg = AlertDialog.Builder(this)
+                      .setTitle("GitHub Sync")
+                      .setView(box)
+                      .setPositiveButton(L.save) { _, _ ->
+                          val tok = tokIn.text.toString().trim()
+                          val repo = normalizeSyncRepo(repoIn.text.toString())
+                          val ed = sp.edit().putString("gh_repo", repo)
+                          if (tok.isNotEmpty()) ed.putString("gh_token", tok)
+                          ed.apply()
+                          performSync(false)
+                      }
+                      .setNeutralButton("Sync") { _, _ ->
+                          val tok = tokIn.text.toString().trim()
+                          val repo = normalizeSyncRepo(repoIn.text.toString())
+                          val ed = sp.edit().putString("gh_repo", repo)
+                          if (tok.isNotEmpty()) ed.putString("gh_token", tok)
+                          ed.apply()
+                          performSync(false)
+                      }
+                      .setNegativeButton(L.cancel, null)
+                      .create()
+                  dlg.setOnDismissListener { if (syncStatusTv === stTv) syncStatusTv = null }
+                  dlg.show()
+              }
+
+              private fun ghGetJson(url: String, token: String, sp: android.content.SharedPreferences, cacheKey: String): Pair<String?, String> {
+                  val cachedEtag = sp.getString("etag_$cacheKey", null)
+                  val cachedSha = sp.getString("sha_$cacheKey", null)
+                  val cachedBody = sp.getString("body_$cacheKey", null)
+                  val c = (URL(url).openConnection() as HttpURLConnection).apply {
+                      requestMethod = "GET"
+                      connectTimeout = 15000
+                      readTimeout = 20000
+                      setRequestProperty("Authorization", "token $token")
+                      setRequestProperty("Accept", "application/vnd.github+json")
+                      if (cachedEtag != null && cachedSha != null && cachedBody != null) {
+                          setRequestProperty("If-None-Match", cachedEtag)
+                      }
+                  }
+                  return try {
+                      val code = c.responseCode
+                      if (code == 304 && cachedSha != null && cachedBody != null) {
+                          return Pair(cachedSha, cachedBody)
+                      }
+                      when (code) {
+                          200 -> {
+                              val resp = c.inputStream.bufferedReader().readText()
+                              val jo = JSONObject(resp)
+                              val sha = jo.optString("sha", "").ifEmpty { null }
+                              val b64 = jo.optString("content", "").replace(Regex("\\s+"), "")
+                              val decoded = if (b64.isEmpty()) "{}" else String(Base64.decode(b64, Base64.DEFAULT), Charsets.UTF_8)
+                              val clean = decoded.trim().ifEmpty { "{}" }
+                              val etag = c.getHeaderField("ETag")
+                              val ed = sp.edit()
+                              if (etag != null && sha != null) {
+                                  ed.putString("etag_$cacheKey", etag).putString("sha_$cacheKey", sha).putString("body_$cacheKey", clean)
+                              } else {
+                                  ed.remove("etag_$cacheKey")
+                              }
+                              ed.apply()
+                              Pair(sha, clean)
+                          }
+                          404 -> {
+                              sp.edit().remove("etag_$cacheKey").remove("sha_$cacheKey").remove("body_$cacheKey").apply()
+                              Pair(null, "{}")
+                          }
+                          else -> throw RuntimeException("GitHub $code")
+                      }
+                  } finally {
+                      c.disconnect()
+                  }
+              }
+
+              private fun ghPutBytes(url: String, token: String, bytes: ByteArray, sha: String?, msg: String, sp: android.content.SharedPreferences, cacheKey: String? = null): Pair<Int, String?> {
+                  val body = JSONObject().put("message", msg).put("content", Base64.encodeToString(bytes, Base64.NO_WRAP))
+                  if (sha != null) body.put("sha", sha)
+                  val c = (URL(url).openConnection() as HttpURLConnection).apply {
+                      requestMethod = "PUT"
+                      doOutput = true
+                      connectTimeout = 20000
+                      readTimeout = 30000
+                      setRequestProperty("Authorization", "token $token")
+                      setRequestProperty("Accept", "application/vnd.github+json")
+                      setRequestProperty("Content-Type", "application/json")
+                  }
+                  return try {
+                      c.outputStream.use { it.write(body.toString().toByteArray(Charsets.UTF_8)) }
+                      val code = c.responseCode
+                      if (code == 200 || code == 201) {
+                          if (cacheKey != null) sp.edit().remove("etag_$cacheKey").apply()
+                          val resp = runCatching { JSONObject(c.inputStream.bufferedReader().readText()) }.getOrNull()
+                          val newSha = resp?.optJSONObject("content")?.optString("sha", "")?.ifEmpty { null }
+                          Pair(code, newSha)
+                      } else if (code == 409) {
+                          if (cacheKey != null) sp.edit().remove("etag_$cacheKey").apply()
+                          Pair(409, null)
+                      } else {
+                          throw RuntimeException("GitHub PUT $code")
+                      }
+                  } finally {
+                      c.disconnect()
+                  }
+              }
+
+              private fun ghDeleteFile(url: String, token: String, sha: String, msg: String) {
+                  val body = JSONObject().put("message", msg).put("sha", sha)
+                  val c = (URL(url).openConnection() as HttpURLConnection).apply {
+                      requestMethod = "DELETE"
+                      doOutput = true
+                      connectTimeout = 15000
+                      readTimeout = 15000
+                      setRequestProperty("Authorization", "token $token")
+                      setRequestProperty("Accept", "application/vnd.github+json")
+                      setRequestProperty("Content-Type", "application/json")
+                  }
+                  try {
+                      c.outputStream.use { it.write(body.toString().toByteArray(Charsets.UTF_8)) }
+                      c.responseCode
+                  } finally {
+                      c.disconnect()
+                  }
+              }
+
+              private fun ghDownloadRaw(url: String, token: String): ByteArray {
+                  val c = (URL(url).openConnection() as HttpURLConnection).apply {
+                      requestMethod = "GET"
+                      connectTimeout = 20000
+                      readTimeout = 30000
+                      setRequestProperty("Authorization", "token $token")
+                      setRequestProperty("Accept", "application/vnd.github.raw")
+                  }
+                  return try {
+                      if (c.responseCode != 200) throw RuntimeException("GitHub raw ${c.responseCode}")
+                      c.inputStream.use { it.readBytes() }
+                  } finally {
+                      c.disconnect()
+                  }
+              }
+
+              private fun ghListBooksDir(repo: String, token: String): Map<String, String> {
+                  val c = (URL("https://api.github.com/repos/$repo/contents/books").openConnection() as HttpURLConnection).apply {
+                      requestMethod = "GET"
+                      connectTimeout = 15000
+                      readTimeout = 20000
+                      setRequestProperty("Authorization", "token $token")
+                      setRequestProperty("Accept", "application/vnd.github+json")
+                  }
+                  return try {
+                      val code = c.responseCode
+                      if (code == 404) return emptyMap()
+                      if (code != 200) throw RuntimeException("GitHub list $code")
+                      val arr = JSONArray(c.inputStream.bufferedReader().readText())
+                      val out = LinkedHashMap<String, String>()
+                      for (i in 0 until arr.length()) {
+                          val o = arr.optJSONObject(i) ?: continue
+                          val name = o.optString("name", "")
+                          val sha = o.optString("sha", "")
+                          if (name.endsWith(".gz") && sha.isNotEmpty()) out[name] = sha
+                      }
+                      out
+                  } finally {
+                      c.disconnect()
+                  }
+              }
+
+              private fun performSync(silent: Boolean) {
+                  val sp = getSharedPreferences("libri_sync", MODE_PRIVATE)
+                  val token = sp.getString("gh_token", "")?.trim().orEmpty()
+                  val repo = normalizeSyncRepo(sp.getString("gh_repo", "ferhadnecef/libri-sync") ?: "")
+                  if (token.isEmpty()) return
+                  if (silent) {
+                      val now = System.currentTimeMillis()
+                      if (now - lastSilentSyncMs < 3000L) return
+                      lastSilentSyncMs = now
+                  }
+                  if (!isSyncing.compareAndSet(false, true)) {
+                      queuedSync = true
+                      return
+                  }
+                  syncExecutor.execute {
+                      var uiChanged = false
+                      var listChanged = false
+                      try {
+                          val uiSp = getSharedPreferences("libri_ui", MODE_PRIVATE)
+                          val pinsSp = getSharedPreferences("libri_pins", MODE_PRIVATE)
+                          val webSp = getSharedPreferences("libri_web_kv", MODE_PRIVATE)
+                          val stUrl = "https://api.github.com/repos/$repo/contents/state.json"
+
+                          // 1. Sync state.json (UI, pins, deletedBooks, webStorage)
+                          var mergedDeleted = JSONObject()
+                          for (attempt in 0 until 3) {
+                              val (rSha, rRaw) = ghGetJson(stUrl, token, sp, "$repo:st")
+                              val rState = runCatching { JSONObject(rRaw) }.getOrDefault(JSONObject())
+
+                              // Merge UI
+                              val lUi = JSONObject()
+                                  .put("theme", uiSp.getString("theme", "auto") ?: "auto")
+                                  .put("fs", uiSp.getInt("fs", 15))
+                                  .put("keepScreen", uiSp.getBoolean("keep_screen_on", true))
+                                  .put("ts", uiSp.getLong("ui_ts", 0L))
+                              val rUi = rState.optJSONObject("ui")
+                              val bestUi = if (rUi != null && rUi.optLong("ts", 0L) > lUi.optLong("ts", 0L)) rUi else lUi
+                              if (bestUi === rUi) {
+                                  uiSp.edit()
+                                      .putString("theme", rUi.optString("theme", "auto"))
+                                      .putInt("fs", rUi.optInt("fs", 15))
+                                      .putBoolean("keep_screen_on", rUi.optBoolean("keepScreen", true))
+                                      .putLong("ui_ts", rUi.optLong("ts", 0L))
+                                      .apply()
+                                  uiChanged = true
+                              }
+
+                              // Merge pins
+                              val lPins = JSONObject()
+                                  .put("items", JSONArray(pinsSp.getStringSet("pinned", emptySet()).orEmpty().sorted()))
+                                  .put("ts", sp.getLong("pins_ts", 0L))
+                              val rPins = rState.optJSONObject("pins")
+                              val bestPins = if (rPins != null && rPins.optLong("ts", 0L) > lPins.optLong("ts", 0L)) rPins else lPins
+                              if (bestPins === rPins) {
+                                  val arr = rPins.optJSONArray("items") ?: JSONArray()
+                                  val set = LinkedHashSet<String>()
+                                  for (i in 0 until arr.length()) set.add(arr.optString(i))
+                                  pinsSp.edit().putStringSet("pinned", set).apply()
+                                  sp.edit().putLong("pins_ts", rPins.optLong("ts", 0L)).apply()
+                                  listChanged = true
+                              }
+
+                              // Merge deletedBooks tombstones
+                              val lDel = runCatching { JSONObject(sp.getString("deleted_books", "{}") ?: "{}") }.getOrDefault(JSONObject())
+                              val rDel = rState.optJSONObject("deletedBooks") ?: JSONObject()
+                              mergedDeleted = JSONObject()
+                              val delKeys = LinkedHashSet<String>()
+                              lDel.keys().forEach { delKeys.add(it) }
+                              rDel.keys().forEach { delKeys.add(it) }
+                              for (k in delKeys) {
+                                  val ts = maxOf(lDel.optLong(k, 0L), rDel.optLong(k, 0L))
+                                  if (ts > 0L) mergedDeleted.put(k, ts)
+                              }
+                              sp.edit().putString("deleted_books", mergedDeleted.toString()).apply()
+
+                              // Merge webStorage
+                              val mergedWeb = JSONObject()
+                              val rWeb = rState.optJSONObject("webStorage") ?: JSONObject()
+                              val webKeys = LinkedHashSet<String>()
+                              for ((k, _) in webSp.all) if (k.startsWith("libri_")) webKeys.add(k)
+                              rWeb.keys().forEach { if (it.startsWith("libri_")) webKeys.add(it) }
+                              val webEd = webSp.edit()
+                              for (k in webKeys) {
+                                  val lEnt = webSp.getString(k, null)?.let { runCatching { JSONObject(it) }.getOrNull() }
+                                  val rEnt = rWeb.optJSONObject(k)
+                                  val best = when {
+                                      lEnt == null -> rEnt
+                                      rEnt == null -> lEnt
+                                      rEnt.optLong("ts", 0L) > lEnt.optLong("ts", 0L) -> rEnt
+                                      else -> lEnt
+                                  }
+                                  if (best != null) {
+                                      mergedWeb.put(k, best)
+                                      if (best === rEnt) webEd.putString(k, best.toString())
+                                  }
+                              }
+                              webEd.apply()
+
+                              val mergedState = JSONObject()
+                                  .put("ui", bestUi)
+                                  .put("pins", bestPins)
+                                  .put("deletedBooks", mergedDeleted)
+                                  .put("webStorage", mergedWeb)
+
+                              if (rSha != null && mergedState.toString() == rState.toString()) break
+                              val (putCode, _) = ghPutBytes(stUrl, token, mergedState.toString(2).toByteArray(Charsets.UTF_8), rSha, "Sync Libri state", sp, "$repo:st")
+                              if (putCode == 200 || putCode == 201) break
+                          }
+
+                          // 2. Sync books/*.html.gz
+                          val remoteBooks = ghListBooksDir(repo, token)
+                          val localBooks = filesDir.listFiles().orEmpty()
+                              .filter { it.name.startsWith("book") && it.name.endsWith(".html") }
+                              .associateBy { it.name }
+
+                          // Apply remote deletions
+                          val delIt = mergedDeleted.keys()
+                          while (delIt.hasNext()) {
+                              val name = delIt.next()
+                              val delTs = mergedDeleted.optLong(name, 0L)
+                              val localF = localBooks[name]
+                              if (localF != null && delTs > localF.lastModified()) {
+                                  localF.delete()
+                                  sp.edit().remove("bsha_$name").remove("bmeta_$name").apply()
+                                  listChanged = true
+                              }
+                              val gzName = "$name.gz"
+                              val rSha = remoteBooks[gzName]
+                              if (rSha != null && delTs > 0L) {
+                                  val syncedTs = sp.getLong("bts_$name", 0L)
+                                  if (delTs >= syncedTs) {
+                                      runCatching {
+                                          ghDeleteFile("https://api.github.com/repos/$repo/contents/books/$gzName", token, rSha, "Delete $name")
+                                      }
+                                  }
+                              }
+                          }
+
+                          // Download missing or updated remote books
+                          for ((gzName, rSha) in remoteBooks) {
+                              val name = gzName.removeSuffix(".gz")
+                              if (!name.startsWith("book") || !name.endsWith(".html")) continue
+                              if (mergedDeleted.optLong(name, 0L) > 0L) continue
+                              val localF = File(filesDir, name)
+                              val syncedSha = sp.getString("bsha_$name", null)
+                              if (!localF.exists() || syncedSha != rSha) {
+                                  val gzBytes = ghDownloadRaw("https://api.github.com/repos/$repo/contents/books/$gzName", token)
+                                  val tmp = File(filesDir, "$name.tmp")
+                                  GZIPInputStream(ByteArrayInputStream(gzBytes)).use { gis ->
+                                      tmp.outputStream().use { out -> gis.copyTo(out) }
+                                  }
+                                  if (tmp.renameTo(localF)) {
+                                      sp.edit()
+                                          .putString("bsha_$name", rSha)
+                                          .putString("bmeta_$name", "${localF.lastModified()}:${localF.length()}")
+                                          .putLong("bts_$name", System.currentTimeMillis())
+                                          .apply()
+                                      listChanged = true
+                                  } else {
+                                      tmp.delete()
+                                  }
+                              }
+                          }
+
+                          // Upload new or locally modified books
+                          for ((name, localF) in localBooks) {
+                              if (!localF.exists()) continue
+                              val meta = "${localF.lastModified()}:${localF.length()}"
+                              val gzName = "$name.gz"
+                              val rSha = remoteBooks[gzName]
+                              val syncedMeta = sp.getString("bmeta_$name", null)
+                              if (rSha == null || syncedMeta != meta) {
+                                  val bos = ByteArrayOutputStream()
+                                  GZIPOutputStream(bos).use { gos ->
+                                      localF.inputStream().use { it.copyTo(gos) }
+                                  }
+                                  val (code, newSha) = ghPutBytes(
+                                      "https://api.github.com/repos/$repo/contents/books/$gzName",
+                                      token,
+                                      bos.toByteArray(),
+                                      rSha,
+                                      "Sync $name",
+                                      sp
+                                  )
+                                  if (code == 200 || code == 201) {
+                                      sp.edit()
+                                          .putString("bsha_$name", newSha ?: "")
+                                          .putString("bmeta_$name", meta)
+                                          .putLong("bts_$name", System.currentTimeMillis())
+                                          .apply()
+                                  }
+                              }
+                          }
+
+                          val nowTs = System.currentTimeMillis()
+                          sp.edit().putLong("last_sync_ts", nowTs).apply()
+                          runOnUiThread {
+                              syncStatusTv?.text = "Sinxronlaşdırıldı · " + SimpleDateFormat("HH:mm:ss", Locale.getDefault()).format(Date(nowTs))
+                              if (listChanged) refresh()
+                              if (uiChanged && web.visibility != View.VISIBLE) recreate()
+                          }
+                      } catch (e: Exception) {
+                          runOnUiThread {
+                              syncStatusTv?.text = "Xəta: ${e.message ?: "Şəbəkə"}"
+                          }
+                      } finally {
+                          isSyncing.set(false)
+                          if (queuedSync) {
+                              queuedSync = false
+                              performSync(true)
+                          }
+                      }
+                  }
               }
 
               private fun searchBooks(query: String) {
@@ -3269,7 +3797,7 @@ jobs:
           <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
           <meta name="libri-tpl" content="__TPL_VER__">
           <meta name="libri-ids" content="__IDS_LABEL__">
-          <title>__TITLE__</title><script>(function(){try{var p=JSON.parse(localStorage.getItem('libri_prefs_v3')||'{}');var t=p.theme||'auto';if(t==='system')t='glass';if(t==='auto')t=matchMedia('(prefers-color-scheme:dark)').matches?'dark':'light';document.documentElement.setAttribute('data-theme',t)}catch(e){}})()</script><style>
+          <title>__TITLE__</title><script>(function(){try{if(window.LibriNative&&LibriNative.pullSyncedStorage){var sy=JSON.parse(LibriNative.pullSyncedStorage()||'{}');for(var sk in sy){if(Object.prototype.hasOwnProperty.call(sy,sk)&&sy[sk]!==null)localStorage.setItem(sk,sy[sk])}}var _si=Storage.prototype.setItem,_ri=Storage.prototype.removeItem;Storage.prototype.setItem=function(k,v){_si.call(this,k,v);try{if(window.LibriNative&&LibriNative.pushStorage&&String(k).indexOf('libri_')===0)LibriNative.pushStorage(String(k),String(v))}catch(e){}};Storage.prototype.removeItem=function(k){_ri.call(this,k);try{if(window.LibriNative&&LibriNative.pushStorage&&String(k).indexOf('libri_')===0)LibriNative.pushStorage(String(k),null)}catch(e){}}}catch(e){}try{var p=JSON.parse(localStorage.getItem('libri_prefs_v3')||'{}');var t=p.theme||'auto';if(t==='system')t='glass';if(t==='auto')t=matchMedia('(prefers-color-scheme:dark)').matches?'dark':'light';document.documentElement.setAttribute('data-theme',t)}catch(e){}})()</script><style>
           @font-face{font-family:'LibriBook';src:url('data:font/woff2;base64,__FONT_AMIRI__') format('woff2');font-display:swap}
           @font-face{font-family:'LibriSimple';src:url('data:font/woff2;base64,__FONT_CAIRO__') format('woff2');font-display:swap}
           :root{
@@ -3635,7 +4163,7 @@ jobs:
             g('readArea').innerHTML='<div class="hero" style="margin-bottom:10px"><h1>'+fullTtl+'</h1><div class="me">'+tpl.dataset.pages+' صفحة</div></div>'+tpl.innerHTML+nav;
             g('ttlBtn').textContent=fullTtl;
             indexCurrentArea();
-            buildSearchIndex();
+            IX_READY=false;IX=[];
             recordHistory(curVol, pageId||'p1', fullTtl);
             if(pageId){var el=document.getElementById(pageId);if(el)el.scrollIntoView()}
             else if(scrollYTarget>0) setTimeout(function(){scrollTo(0,scrollYTarget)},50);
@@ -4106,13 +4634,14 @@ jobs:
           g('closeNotes').onclick=function(){document.querySelectorAll('.grp').forEach(function(d){d.open=false})};
           g('goP').onclick=function(){var e=document.getElementById('p'+g('jp').value);if(e){e.scrollIntoView({behavior:'smooth'});g('sheetBg').classList.remove('open')}};
 
-          var IX=[],H=[],HI=-1,ALL_H=[];
+          var IX=[],IX_READY=false,H=[],HI=-1,ALL_H=[];
           function nz(s){return s.replace(/[\u064B-\u065F\u0670\u0640]/g,'').replace(/[\u0623\u0625\u0622]/g,'\u0627').replace(/\u0649/g,'\u064A')}
           function buildSearchIndex(){
             IX=[];
             [].slice.call(g('readArea').querySelectorAll('.mt,.rub,.bayt,.ep')).forEach(function(e){IX.push({e:e,t:nz(e.textContent)})});
+            IX_READY=true;
           }
-          buildSearchIndex();
+          function ensureSearchIndex(){if(!IX_READY)buildSearchIndex();}
           function clr(){
             IX.forEach(function(o){o.e.classList.remove('hit')});
             H=[];HI=-1;ALL_H=[];g('nh').textContent='';
@@ -4192,6 +4721,7 @@ jobs:
             clr();
             var q=nz(g('q').value.trim());
             if(q.length<2)return;
+            if(!isMultiVol) ensureSearchIndex();
             if(isMultiVol){
               volTpls.forEach(function(tpl){
                 if(ALL_H.length>=80)return;
