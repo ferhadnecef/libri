@@ -4143,7 +4143,7 @@ jobs:
           </div>
 
           <div class="drawer-bg" id="favBg">
-            <div class="drawer">
+            <div class="drawer" style="width:min(540px,94vw)">
               <div class="dr-hd"><h3>المفضلة والصفحات</h3><button class="pill-btn" id="addFavNow">+ حفظ الحالية</button><button class="ibtn" id="closeFav">✕</button></div>
               <div id="favList"></div>
             </div>
@@ -4678,6 +4678,7 @@ jobs:
             arr.forEach(function(it,idx){
               var d=document.createElement('div'); d.className='list-item'+(it.pinned?' pinned':'');
               d.innerHTML='<div class="li-main"><div class="li-t"></div></div>'+
+                '<button class="ibtn" data-act="edit" title="تعديل"><svg viewBox="0 0 24 24" width="16" height="16" fill="currentColor"><path d="M3 17.25V21h3.75L17.81 9.94l-3.75-3.75L3 17.25zM20.71 7.04a1 1 0 0 0 0-1.41l-2.34-2.34a1 1 0 0 0-1.41 0l-1.83 1.83 3.75 3.75 1.83-1.83z"/></svg></button>'+
                 '<button class="ibtn" data-act="pin">'+(it.pinned?'★':'☆')+'</button>'+
                 '<button class="ibtn" data-act="del">✕</button>';
               var mainEl=d.querySelector('.li-main');
@@ -4725,6 +4726,7 @@ jobs:
                 if(isMultiVol) openVolume(it.vol,0,it.page);
                 else {var e=document.getElementById(it.page);if(e)e.scrollIntoView()}
               };
+              d.querySelector('[data-act=edit]').onclick=function(ev){ev.stopPropagation();startRename()};
               d.querySelector('[data-act=pin]').onclick=function(){it.pinned=!it.pinned;saveArr(FK,arr);renderFavs()};
               d.querySelector('[data-act=del]').onclick=function(){arr.splice(idx,1);saveArr(FK,arr);renderFavs()};
               box.appendChild(d);
