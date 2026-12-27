@@ -4677,10 +4677,50 @@ jobs:
             if(!arr.length){box.innerHTML='<div style="color:var(--mut);font-size:13px">لا توجد مفضلات</div>';return}
             arr.forEach(function(it,idx){
               var d=document.createElement('div'); d.className='list-item'+(it.pinned?' pinned':'');
-              d.innerHTML='<div class="li-main"><div class="li-t">'+(it.pinned?'📌 ':'')+it.label+'</div></div>'+
+              d.innerHTML='<div class="li-main"><div class="li-t"></div></div>'+
                 '<button class="ibtn" data-act="pin">'+(it.pinned?'★':'☆')+'</button>'+
                 '<button class="ibtn" data-act="del">✕</button>';
-              d.querySelector('.li-main').onclick=function(){
+              var mainEl=d.querySelector('.li-main');
+              var titleEl=d.querySelector('.li-t');
+              titleEl.textContent=(it.pinned?'📌 ':'')+it.label;
+              var lpTimer=null, didLongPress=false, editing=false;
+              function startRename(){
+                if(editing) return;
+                editing=true;
+                var inp=document.createElement('input');
+                inp.type='text';
+                inp.value=it.label||'';
+                inp.style.cssText='width:100%;box-sizing:border-box;background:var(--bg2,rgba(255,255,255,.08));color:var(--txt,#fff);border:1px solid var(--acc,#10b981);border-radius:10px;padding:6px 10px;font-size:14px;outline:none';
+                var saveBtn=document.createElement('button');
+                saveBtn.className='ibtn';
+                saveBtn.textContent='✓';
+                saveBtn.onclick=function(ev){
+                  ev.stopPropagation();
+                  var nv=inp.value.trim();
+                  if(nv){it.label=nv;saveArr(FK,arr);toast('تم التعديل')}
+                  renderFavs();
+                };
+                inp.onclick=function(ev){ev.stopPropagation()};
+                inp.onkeydown=function(ev){
+                  if(ev.key==='Enter'){saveBtn.click()}
+                  else if(ev.key==='Escape'){renderFavs()}
+                };
+                titleEl.innerHTML='';
+                titleEl.appendChild(inp);
+                d.insertBefore(saveBtn, d.querySelector('[data-act=pin]'));
+                setTimeout(function(){inp.focus();inp.select()},30);
+              }
+              mainEl.addEventListener('touchstart',function(){
+                didLongPress=false;
+                clearTimeout(lpTimer);
+                lpTimer=setTimeout(function(){didLongPress=true;startRename()},450);
+              },{passive:true});
+              mainEl.addEventListener('touchmove',function(){clearTimeout(lpTimer)},{passive:true});
+              mainEl.addEventListener('touchend',function(){clearTimeout(lpTimer)});
+              mainEl.addEventListener('touchcancel',function(){clearTimeout(lpTimer)});
+              mainEl.oncontextmenu=function(ev){ev.preventDefault();didLongPress=true;startRename();return false};
+              mainEl.onclick=function(){
+                if(didLongPress||editing){didLongPress=false;return}
                 g('favBg').classList.remove('open');
                 if(isMultiVol) openVolume(it.vol,0,it.page);
                 else {var e=document.getElementById(it.page);if(e)e.scrollIntoView()}
