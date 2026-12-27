@@ -1623,11 +1623,12 @@ jobs:
                               if (web.visibility == View.VISIBLE) {
                                   val ease = android.view.animation.PathInterpolator(0.2f, 0f, 0f, 1f)
                                   scrollPanel.animate().cancel()
-                                  scrollPanel.animate().alpha(0.6f).scaleX(0.97f).scaleY(0.97f)
-                                      .setDuration(240L).setInterpolator(ease).withLayer().start()
                                   web.animate().cancel()
-                                  web.animate().alpha(1f).scaleX(1f).scaleY(1f).translationY(0f)
-                                      .setDuration(260L).setInterpolator(ease).withLayer().withEndAction {
+                                  web.scaleX = 1f
+                                  web.scaleY = 1f
+                                  web.translationY = 0f
+                                  web.animate().alpha(1f)
+                                      .setDuration(180L).setInterpolator(ease).withEndAction {
                                           if (web.alpha > 0.9f) {
                                               scrollPanel.visibility = View.GONE
                                               scrollPanel.alpha = 1f
@@ -1638,7 +1639,7 @@ jobs:
                               }
                               val patchJs = "(function(){" +
                                   "var s=document.createElement('style');" +
-                                  "s.textContent='.wrap{width:100%!important}#favBg .drawer{width:min(540px,94vw)!important}.hit{outline:2px solid var(--ac)!important;outline-offset:3px!important;background:var(--ac-soft)!important;color:var(--fg)!important;border-radius:10px!important;padding:4px 8px!important}';" +
+                                  "s.textContent='.wrap{width:100%!important}.leaf{content-visibility:auto;contain-intrinsic-size:0 320px}#favBg .drawer{width:min(540px,94vw)!important}.hit{outline:2px solid var(--ac)!important;outline-offset:3px!important;background:var(--ac-soft)!important;color:var(--fg)!important;border-radius:10px!important;padding:4px 8px!important}';" +
                                   "document.head.appendChild(s);" +
                                   "if(!window.__libriSyncHooked&&window.LibriNative){" +
                                   "window.__libriSyncHooked=1;" +
@@ -1675,7 +1676,7 @@ jobs:
                                   "var list=Array.from(byNode.entries()).reverse();" +
                                   "for(var j=0;j<list.length;j++){var nd=list[j][0],rg=list[j][1],rng=document.createRange();rng.setStart(nd,rg.s);rng.setEnd(nd,rg.e);var mk=document.createElement('mark');mk.className='hl-mark';rng.surroundContents(mk)}" +
                                   "});};" +
-                                  "if(typeof applyTash==='function'){applyTash()}" +
+                                  "if(typeof applyHighlights==='function'&&localStorage.getItem(HLK)){applyHighlights()}" +
                                   "window.renderFavs=function(){" +
                                   "var arr=loadArr(FK).sort(function(a,b){return (b.pinned?1:0)-(a.pinned?1:0)||b.ts-a.ts});" +
                                   "var box=g('favList');if(!box)return;box.innerHTML='';" +
@@ -2820,9 +2821,9 @@ jobs:
                   scrollPanel.alpha = 0.65f
                   web.animate().cancel()
                   web.alpha = 0f
-                  web.scaleX = 0.96f
-                  web.scaleY = 0.96f
-                  web.translationY = dp(24).toFloat()
+                  web.scaleX = 1f
+                  web.scaleY = 1f
+                  web.translationY = 0f
                   web.visibility = View.VISIBLE
                   Thread {
                       upgradeBookShellIfNeeded(f)
@@ -3729,7 +3730,7 @@ jobs:
                               if (listChanged) refresh()
                               if (webStorageChanged && web.visibility == View.VISIBLE) {
                                   web.evaluateJavascript(
-                                      "(function(){try{if(window.LibriNative&&LibriNative.pullSyncedStorage){var sy=JSON.parse(LibriNative.pullSyncedStorage()||'{}');for(var sk in sy){if(Object.prototype.hasOwnProperty.call(sy,sk)&&sy[sk]!==null)localStorage.setItem(sk,sy[sk])}if(typeof renderFavs==='function')renderFavs();if(typeof applyTash==='function')applyTash()}}catch(e){}})()",
+                                      "(function(){try{if(window.LibriNative&&LibriNative.pullSyncedStorage){var sy=JSON.parse(LibriNative.pullSyncedStorage()||'{}');for(var sk in sy){if(Object.prototype.hasOwnProperty.call(sy,sk)&&sy[sk]!==null)localStorage.setItem(sk,sy[sk])}if(typeof renderFavs==='function')renderFavs();if(typeof applyHighlights==='function')applyHighlights()}}catch(e){}})()",
                                       null
                                   )
                               }
@@ -4320,12 +4321,21 @@ jobs:
               }
             });
           }
-          function applyTash(){ORIG.forEach(function(p){p[0].innerHTML=S.tash?p[1]:p[1].replace(/[\u064B-\u065F\u0670]/g,'')});applyHighlights()}
+          var _tashStripped=false;
+          function applyTash(){
+            if(S.tash){
+              if(_tashStripped){ORIG.forEach(function(p){p[0].innerHTML=p[1]});_tashStripped=false}
+            }else{
+              ORIG.forEach(function(p){p[0].innerHTML=p[1].replace(/[\u064B-\u065F\u0670]/g,'')});
+              _tashStripped=true;
+            }
+            applyHighlights();
+          }
           function indexCurrentArea(){
-            ORIG=[];
+            ORIG=[];_tashStripped=false;
             cachedLeaves=[].slice.call(g('readArea').querySelectorAll('.leaf'));
             g('readArea').querySelectorAll('.mt,.rub,.bayt span,.ep').forEach(function(el){ORIG.push([el,el.innerHTML])});
-            applyTash();
+            if(!S.tash){applyTash()}else{applyHighlights()}
           }
 
           function showHome(){
