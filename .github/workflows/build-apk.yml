@@ -3725,7 +3725,7 @@ jobs:
                           runOnUiThread {
                               val okMsg = "Sinxronlaşdırıldı · " + SimpleDateFormat("HH:mm:ss", Locale.getDefault()).format(Date(nowTs))
                               syncStatusTv?.text = okMsg
-                              if (!silent) Toast.makeText(this, okMsg, Toast.LENGTH_SHORT).show()
+                              if (!silent) android.widget.Toast.makeText(this, okMsg, android.widget.Toast.LENGTH_SHORT).show()
                               if (listChanged) refresh()
                               if (webStorageChanged && web.visibility == View.VISIBLE) {
                                   web.evaluateJavascript(
@@ -3739,7 +3739,7 @@ jobs:
                           runOnUiThread {
                               val errMsg = "Xəta: ${e.message ?: "Şəbəkə"}"
                               syncStatusTv?.text = errMsg
-                              if (!silent) Toast.makeText(this, errMsg, Toast.LENGTH_LONG).show()
+                              if (!silent) android.widget.Toast.makeText(this, errMsg, android.widget.Toast.LENGTH_LONG).show()
                           }
                       } finally {
                           isSyncing.set(false)
