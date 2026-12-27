@@ -1699,6 +1699,7 @@ jobs:
                                   "d.querySelector('[data-act=del]').onclick=function(){arr.splice(idx,1);saveArr(FK,arr);renderFavs()};" +
                                   "box.appendChild(d);});};renderFavs();" +
                                   "}" +
+                                  "if(!window.__libriScrollSnap){window.__libriScrollSnap=1;var _siv=Element.prototype.scrollIntoView;Element.prototype.scrollIntoView=function(arg){var self=this;_siv.call(self,arg);if(!arg||arg.behavior!=='smooth'){setTimeout(function(){try{_siv.call(self,arg)}catch(e){}},120)}}}" +
                                   "if(!window.__libriW){window.__libriW=1;var oa=window.apply;if(typeof oa==='function'){window.apply=function(){oa();if(window.S){var w=+S.wd;document.documentElement.style.setProperty('--wd',w>=980?'100%':(w<=560?'min(520px,78%)':'min(740px,92%)'))}};window.apply()}}$jumpJs})()"
                               view?.evaluateJavascript(patchJs, null)
                           }
