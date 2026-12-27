@@ -3263,8 +3263,9 @@ jobs:
                       orientation = LinearLayout.VERTICAL
                       setPadding(dp(18), dp(12), dp(18), dp(8))
                   }
+                  val hasTok = !sp.getString("gh_token", "").isNullOrBlank()
                   val tokIn = EditText(this).apply {
-                      hint = "GitHub Token (ghp_... / github_pat_...)"
+                      hint = if (hasTok) "•••••••••••• (saxlanılıb)" else "GitHub Token (ghp_... / github_pat_...)"
                       inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PASSWORD
                       setHintTextColor(mutCol)
                       setTextColor(fgCol)
@@ -3287,7 +3288,6 @@ jobs:
                       }
                   }
                   val stTv = TextView(this).apply {
-                      val hasTok = !sp.getString("gh_token", "").isNullOrBlank()
                       val lastTs = sp.getLong("last_sync_ts", 0L)
                       text = when {
                           !hasTok -> "Token daxil edilməyib"
@@ -3487,6 +3487,7 @@ jobs:
                   syncExecutor.execute {
                       var uiChanged = false
                       var listChanged = false
+                      var webStorageChanged = false
                       try {
                           val uiSp = getSharedPreferences("libri_ui", MODE_PRIVATE)
                           val pinsSp = getSharedPreferences("libri_pins", MODE_PRIVATE)
@@ -3609,7 +3610,10 @@ jobs:
                                   }
                                   if (best != null) {
                                       mergedWeb.put(k, best)
-                                      if (best === rEnt) webEd.putString(k, best.toString())
+                                      if (best === rEnt) {
+                                          webEd.putString(k, best.toString())
+                                          webStorageChanged = true
+                                      }
                                   }
                               }
                               webEd.apply()
@@ -3719,13 +3723,23 @@ jobs:
                           val nowTs = System.currentTimeMillis()
                           sp.edit().putLong("last_sync_ts", nowTs).apply()
                           runOnUiThread {
-                              syncStatusTv?.text = "Sinxronlaşdırıldı · " + SimpleDateFormat("HH:mm:ss", Locale.getDefault()).format(Date(nowTs))
+                              val okMsg = "Sinxronlaşdırıldı · " + SimpleDateFormat("HH:mm:ss", Locale.getDefault()).format(Date(nowTs))
+                              syncStatusTv?.text = okMsg
+                              if (!silent) Toast.makeText(this, okMsg, Toast.LENGTH_SHORT).show()
                               if (listChanged) refresh()
+                              if (webStorageChanged && web.visibility == View.VISIBLE) {
+                                  web.evaluateJavascript(
+                                      "(function(){try{if(window.LibriNative&&LibriNative.pullSyncedStorage){var sy=JSON.parse(LibriNative.pullSyncedStorage()||'{}');for(var sk in sy){if(Object.prototype.hasOwnProperty.call(sy,sk)&&sy[sk]!==null)localStorage.setItem(sk,sy[sk])}if(typeof renderFavs==='function')renderFavs();if(typeof applyTash==='function')applyTash()}}catch(e){}})()",
+                                      null
+                                  )
+                              }
                               if (uiChanged && web.visibility != View.VISIBLE) recreate()
                           }
                       } catch (e: Exception) {
                           runOnUiThread {
-                              syncStatusTv?.text = "Xəta: ${e.message ?: "Şəbəkə"}"
+                              val errMsg = "Xəta: ${e.message ?: "Şəbəkə"}"
+                              syncStatusTv?.text = errMsg
+                              if (!silent) Toast.makeText(this, errMsg, Toast.LENGTH_LONG).show()
                           }
                       } finally {
                           isSyncing.set(false)
