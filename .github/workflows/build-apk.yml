@@ -1698,7 +1698,7 @@ jobs:
                                   "mainEl.addEventListener('touchend',function(){clearTimeout(lpTimer)});" +
                                   "mainEl.addEventListener('touchcancel',function(){clearTimeout(lpTimer)});" +
                                   "mainEl.oncontextmenu=function(ev){ev.preventDefault();didLongPress=true;startRename();return false};" +
-                                  "mainEl.onclick=function(){if(didLongPress||editing){didLongPress=false;return}g('favBg').classList.remove('open');if(isMultiVol)openVolume(it.vol,0,it.page);else{var e=document.getElementById(it.page);if(e)e.scrollIntoView()}};" +
+                                  "mainEl.onclick=function(){if(didLongPress||editing){didLongPress=false;return}g('favBg').classList.remove('open');if(isMultiVol)openVolume(it.vol,0,it.page);else{var e=document.getElementById(it.page);if(typeof jumpToLeaf==='function')jumpToLeaf(e);else if(e)e.scrollIntoView()}};" +
                                   "d.querySelector('[data-act=edit]').onclick=function(ev){ev.stopPropagation();startRename()};" +
                                   "d.querySelector('[data-act=pin]').onclick=function(){it.pinned=!it.pinned;saveArr(FK,arr);renderFavs()};" +
                                   "d.querySelector('[data-act=del]').onclick=function(){arr.splice(idx,1);saveArr(FK,arr);renderFavs()};" +
@@ -4379,8 +4379,7 @@ jobs:
             IX_READY=false;IX=[];
             recordHistory(curVol, pageId||'p1', fullTtl, pageId ? leafPageLabel(document.getElementById(pageId)) : null);
             if(pageId){
-              var el=document.getElementById(pageId);
-              if(el){el.scrollIntoView();setTimeout(function(){el.scrollIntoView();updatePagePill()},60)}
+              jumpToLeaf(document.getElementById(pageId));
             }
             else if(scrollYTarget>0) setTimeout(function(){scrollTo(0,scrollYTarget);updatePagePill()},50);
             else scrollTo(0,0);
@@ -4737,6 +4736,23 @@ jobs:
             return txt||((lf&&lf.id)||'').replace(/^p/,'');
           }
 
+          function jumpToLeaf(el){
+            if(!el)return;
+            var tries=0;
+            function step(){
+              if(!document.body.contains(el))return;
+              el.scrollIntoView({block:'start'});
+              updatePagePill();
+              if(++tries<6){
+                var top=el.getBoundingClientRect().top;
+                if(Math.abs(top)>24 || tries<3){
+                  setTimeout(step, tries===1?60:(tries===2?140:260));
+                }
+              }
+            }
+            step();
+          }
+
           function currentDisplayPage(){
             return leafPageLabel(currentLeafEl());
           }
@@ -4825,7 +4841,7 @@ jobs:
                 if(didLongPress||editing){didLongPress=false;return}
                 g('favBg').classList.remove('open');
                 if(isMultiVol) openVolume(it.vol,0,it.page);
-                else {var e=document.getElementById(it.page);if(e)e.scrollIntoView()}
+                else jumpToLeaf(document.getElementById(it.page));
               };
               d.querySelector('[data-act=edit]').onclick=function(ev){ev.stopPropagation();startRename()};
               d.querySelector('[data-act=pin]').onclick=function(){it.pinned=!it.pinned;saveArr(FK,arr);renderFavs()};
@@ -4846,7 +4862,7 @@ jobs:
               d.querySelector('.li-main').onclick=function(){
                 g('histBg').classList.remove('open');
                 if(isMultiVol) openVolume(it.vol,0,it.page);
-                else {var e=document.getElementById(it.page);if(e)e.scrollIntoView()}
+                else jumpToLeaf(document.getElementById(it.page));
               };
               d.querySelector('[data-act=pin]').onclick=function(){it.pinned=!it.pinned;saveArr(HK,arr);renderHist()};
               d.querySelector('[data-act=del]').onclick=function(){arr.splice(idx,1);saveArr(HK,arr);renderHist()};
@@ -5168,7 +5184,7 @@ jobs:
                 if(isMultiVol && lp.vol>0) openVolume(lp.vol,lp.y,lp.p||null);
                 else if(lp.p){
                   var el=document.getElementById(lp.p);
-                  if(el){el.scrollIntoView();setTimeout(function(){el.scrollIntoView();updatePagePill()},60)}
+                  if(el) jumpToLeaf(el);
                   else scrollTo(0,lp.y);
                 }
                 else scrollTo(0,lp.y);
