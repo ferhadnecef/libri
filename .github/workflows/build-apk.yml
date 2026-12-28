@@ -4063,7 +4063,7 @@ jobs:
           .fld-dlg{width:min(340px,92vw);background:var(--card);border:1px solid var(--line);border-radius:20px;padding:16px;font-family:system-ui,sans-serif}
           .fld-dlg h4{margin:0 0 10px;font-size:16px;color:var(--ac)}
           .fld-opt{width:100%;text-align:right;border:1px solid var(--line);background:var(--sur);color:var(--fg);border-radius:12px;padding:9px 12px;margin-bottom:6px;font-size:13px;font-weight:600;cursor:pointer}
-          .leaf{border-bottom:1px solid var(--line);padding:12px 4px 18px;margin-bottom:10px;contain:layout style}
+          .leaf{border-bottom:1px solid var(--line);padding:12px 4px 18px;margin-bottom:10px;contain:layout style;scroll-margin-top:64px}
           .folio{display:inline-block;font-size:11px;font-family:system-ui,sans-serif;color:var(--ac);background:var(--ac-soft);
             border:1px solid rgba(52,211,153,.28);border-radius:99px;padding:2px 10px;margin-bottom:8px;font-weight:700}
           .mt{margin:.35em 0;text-align:var(--align)}
@@ -4736,21 +4736,32 @@ jobs:
             return txt||((lf&&lf.id)||'').replace(/^p/,'');
           }
 
+          var __jumpTimer=null,__jumpActive=false;
           function jumpToLeaf(el){
             if(!el)return;
-            var tries=0;
-            function step(){
-              if(!document.body.contains(el))return;
-              el.scrollIntoView({block:'start'});
+            if(__jumpTimer){clearInterval(__jumpTimer);__jumpTimer=null}
+            __jumpActive=true;
+            var start=Date.now(), lastScrollH=0, stableCount=0;
+            function snap(){
+              if(!document.body.contains(el)){__jumpActive=false;return}
+              var rect=el.getBoundingClientRect();
+              if(Math.abs(rect.top-64)>12){
+                el.scrollIntoView({block:'start'});
+                stableCount=0;
+              }else{
+                stableCount++;
+              }
               updatePagePill();
-              if(++tries<6){
-                var top=el.getBoundingClientRect().top;
-                if(Math.abs(top)>24 || tries<3){
-                  setTimeout(step, tries===1?60:(tries===2?140:260));
-                }
+              var sh=document.documentElement.scrollHeight;
+              if(sh!==lastScrollH){lastScrollH=sh;stableCount=0;}
+              if(Date.now()-start>1200 || (stableCount>=4 && Date.now()-start>350)){
+                clearInterval(__jumpTimer);__jumpTimer=null;
+                __jumpActive=false;
               }
             }
-            step();
+            el.scrollIntoView({block:'start'});
+            updatePagePill();
+            __jumpTimer=setInterval(snap,60);
           }
 
           function currentDisplayPage(){
@@ -5157,7 +5168,7 @@ jobs:
               scrollTicking=false;
               var y=scrollY;
               g('topBtn').style.display=y>300?'flex':'none';
-              if(!isMultiVol || curVol>0){
+              if(!__jumpActive && (!isMultiVol || curVol>0)){
                 updatePagePill();
                 clearTimeout(savePosTm);
                 savePosTm=setTimeout(function(){
