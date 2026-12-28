@@ -1644,7 +1644,7 @@ jobs:
                               }
                               val patchJs = "(function(){" +
                                   "var s=document.createElement('style');" +
-                                  "s.textContent='.wrap{width:100%!important}.leaf{content-visibility:auto;contain-intrinsic-size:auto 320px}.no-cv .leaf{content-visibility:visible!important}#favBg .drawer{width:min(540px,94vw)!important}.hit{outline:2px solid var(--ac)!important;outline-offset:3px!important;background:var(--ac-soft)!important;color:var(--fg)!important;border-radius:10px!important;padding:4px 8px!important}';" +
+                                  "s.textContent='.wrap{width:100%!important}#favBg .drawer{width:min(540px,94vw)!important}.hit{outline:2px solid var(--ac)!important;outline-offset:3px!important;background:var(--ac-soft)!important;color:var(--fg)!important;border-radius:10px!important;padding:4px 8px!important}';" +
                                   "document.head.appendChild(s);" +
                                   "if(!window.__libriSyncHooked&&window.LibriNative){" +
                                   "window.__libriSyncHooked=1;" +
@@ -4736,28 +4736,10 @@ jobs:
             return txt||((lf&&lf.id)||'').replace(/^p/,'');
           }
 
-          var __jumpTimer=null,__jumpActive=false;
           function jumpToLeaf(el){
             if(!el)return;
-            if(__jumpTimer){clearTimeout(__jumpTimer);__jumpTimer=null}
-            __jumpActive=true;
-            var area=g('readArea');
-            if(area)area.classList.add('no-cv');
-            function place(){
-              if(!document.body.contains(el))return;
-              el.scrollIntoView({block:'start'});
-              updatePagePill();
-            }
-            place();
-            requestAnimationFrame(function(){
-              place();
-              setTimeout(place,120);
-              __jumpTimer=setTimeout(function(){
-                place();
-                if(area)area.classList.remove('no-cv');
-                setTimeout(function(){place();__jumpActive=false;},60);
-              },350);
-            });
+            el.scrollIntoView({block:'start'});
+            updatePagePill();
           }
 
           function currentDisplayPage(){
@@ -5164,7 +5146,7 @@ jobs:
               scrollTicking=false;
               var y=scrollY;
               g('topBtn').style.display=y>300?'flex':'none';
-              if(!__jumpActive && (!isMultiVol || curVol>0)){
+              if(!isMultiVol || curVol>0){
                 updatePagePill();
                 clearTimeout(savePosTm);
                 savePosTm=setTimeout(function(){
