@@ -869,6 +869,8 @@ jobs:
               private val wsNormRe = Regex("[\\u00A0\\u1680\\u2000-\\u200A\\u202F\\u205F\\u3000\\s]+")
               private val spaceBeforePunctRe = Regex(" +([:؛،.؟!\\)\\]»])")
               private val spaceAfterOpenRe = Regex("([\\(\\[«]) +")
+              private val hadithStartRe = Regex("^[\\d\\u0660-\\u0669\\u06F0-\\u06F9]+\\s*[-–.]\\s+")
+              private val endWithFootnoteRe = Regex("[.:؟!»]\\s*(?:[\\(\\[«‹\\{]\\s*[\\d\\u0660-\\u0669\\u06F0-\\u06F9]+\\s*[\\)\\]»›\\}])+$")
 
               private fun cleanSpaces(raw: String): String {
                   var s = wsNormRe.replace(raw, " ").trim()
@@ -929,10 +931,13 @@ jobs:
                                   }
                               }
                               else -> {
+                                  if (paraBuf.isNotEmpty() && (hadithStartRe.containsMatchIn(s) || s.startsWith("(باب)"))) {
+                                      flushPara()
+                                  }
                                   if (paraBuf.isNotEmpty()) paraBuf.append(' ')
                                   paraBuf.append(s)
                                   val lastCh = s.last()
-                                  if (lastCh == '.' || lastCh == ':' || lastCh == '؟' || lastCh == '!' || lastCh == '»') {
+                                  if (lastCh == '.' || lastCh == ':' || lastCh == '؟' || lastCh == '!' || lastCh == '»' || endWithFootnoteRe.containsMatchIn(s)) {
                                       flushPara()
                                   }
                               }
