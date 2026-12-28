@@ -4377,9 +4377,12 @@ jobs:
             g('ttlBtn').textContent=fullTtl;
             indexCurrentArea();
             IX_READY=false;IX=[];
-            recordHistory(curVol, pageId||'p1', fullTtl);
-            if(pageId){var el=document.getElementById(pageId);if(el)el.scrollIntoView()}
-            else if(scrollYTarget>0) setTimeout(function(){scrollTo(0,scrollYTarget)},50);
+            recordHistory(curVol, pageId||'p1', fullTtl, pageId ? leafPageLabel(document.getElementById(pageId)) : null);
+            if(pageId){
+              var el=document.getElementById(pageId);
+              if(el){el.scrollIntoView();setTimeout(function(){el.scrollIntoView();updatePagePill()},60)}
+            }
+            else if(scrollYTarget>0) setTimeout(function(){scrollTo(0,scrollYTarget);updatePagePill()},50);
             else scrollTo(0,0);
             updatePagePill();
           }
@@ -4734,6 +4737,10 @@ jobs:
             return txt||((lf&&lf.id)||'').replace(/^p/,'');
           }
 
+          function currentDisplayPage(){
+            return leafPageLabel(currentLeafEl());
+          }
+
           function currentPageLabel(){
             var lf=currentLeafEl();
             return (lf&&lf.id)||'p1';
@@ -4754,11 +4761,12 @@ jobs:
           function loadArr(k){try{var a=JSON.parse(localStorage.getItem(k)||'[]');return Array.isArray(a)?a:[]}catch(e){return[]}}
           function saveArr(k,a){try{localStorage.setItem(k,JSON.stringify(a))}catch(e){}}
 
-          function recordHistory(vol, pageId, label){
+          function recordHistory(vol, pageId, label, dispPage){
             var h=loadArr(HK).filter(function(x){return !(x.vol===vol && x.page===pageId) || x.pinned});
             var exist=h.find(function(x){return x.vol===vol && x.page===pageId});
             if(!exist){
-              h.unshift({vol:vol,page:pageId,label:(label||BTITLE)+' · '+pageId.replace('p','ص '),ts:Date.now(),pinned:false});
+              var pTxt=dispPage||leafPageLabel(document.getElementById(pageId))||pageId.replace('p','');
+              h.unshift({vol:vol,page:pageId,label:(label||BTITLE)+' · ص '+pTxt,ts:Date.now(),pinned:false});
               if(h.length>40) h=h.slice(0,40);
               saveArr(HK,h);
             }
@@ -4858,9 +4866,10 @@ jobs:
           g('closeFav').onclick=function(){g('favBg').classList.remove('open')};
           g('favBg').onclick=function(e){if(e.target===this)this.classList.remove('open')};
           g('addFavNow').onclick=function(){
-            var p=currentPageLabel(), v=isMultiVol?(curVol||1):1;
+            var lf=currentLeafEl();
+            var p=(lf&&lf.id)||'p1', dp=leafPageLabel(lf)||p.replace('p',''), v=isMultiVol?(curVol||1):1;
             var vl=isMultiVol && curVol>0?volLabelFor(curVol):'';
-            var lbl=(vl?(vl+' · '):'')+p.replace('p','ص ');
+            var lbl=(vl?(vl+' · '):'')+'ص '+dp;
             var arr=loadArr(FK);
             arr.unshift({vol:v,page:p,label:lbl,ts:Date.now(),pinned:false});
             saveArr(FK,arr); renderFavs(); toast('تمت الإضافة للمفضلة');
@@ -4887,7 +4896,14 @@ jobs:
           g('tashBtn').onclick=function(){S.tash=!S.tash;sv();apply();applyTash()};
           g('openNotes').onclick=function(){document.querySelectorAll('details').forEach(function(d){d.open=true})};
           g('closeNotes').onclick=function(){document.querySelectorAll('.grp').forEach(function(d){d.open=false})};
-          g('goP').onclick=function(){var e=document.getElementById('p'+g('jp').value);if(e){e.scrollIntoView({behavior:'smooth'});g('sheetBg').classList.remove('open')}};
+          g('goP').onclick=function(){
+            var want=String(g('jp').value||'').trim();
+            var leaves=cachedLeaves.length?cachedLeaves:g('readArea').querySelectorAll('.leaf');
+            var e=null;
+            for(var i=0;i<leaves.length;i++){if(leafPageLabel(leaves[i])===want){e=leaves[i];break}}
+            if(!e)e=document.getElementById('p'+want);
+            if(e){e.scrollIntoView({behavior:'smooth'});g('sheetBg').classList.remove('open')}
+          };
 
           var IX=[],IX_READY=false,H=[],HI=-1,ALL_H=[];
           function nz(s){return s.replace(/[\u064B-\u065F\u0670\u0640]/g,'').replace(/[\u0623\u0625\u0622]/g,'\u0627').replace(/\u0649/g,'\u064A')}
@@ -5129,10 +5145,14 @@ jobs:
                 updatePagePill();
                 clearTimeout(savePosTm);
                 savePosTm=setTimeout(function(){
-                  try{localStorage.setItem(PK,JSON.stringify({vol:curVol,y:scrollY,p:currentPageLabel()}))}catch(e){}
+                  var lf=currentLeafEl(), pid=(lf&&lf.id)||'p1', dpl=leafPageLabel(lf);
+                  try{localStorage.setItem(PK,JSON.stringify({vol:curVol,y:scrollY,p:pid,pl:dpl}))}catch(e){}
                 },250);
                 clearTimeout(histTm);
-                histTm=setTimeout(function(){recordHistory(curVol,currentPageLabel(),isMultiVol?(volLabelFor(curVol)||BTITLE):BTITLE)},1200);
+                histTm=setTimeout(function(){
+                  var lf=currentLeafEl(), pid=(lf&&lf.id)||'p1';
+                  recordHistory(curVol,pid,isMultiVol?(volLabelFor(curVol)||BTITLE):BTITLE,leafPageLabel(lf));
+                },1200);
               }
             });
           },{passive:true});
@@ -5142,9 +5162,15 @@ jobs:
             if(lp && (lp.y>40 || lp.vol>0)){
               g('resumeBan').classList.add('show');
               var rLbl=(isMultiVol && lp.vol>0)?volLabelFor(lp.vol):'';
-              g('resumeSub').textContent=(rLbl?(rLbl+' · '):'')+(lp.p?lp.p.replace('p','ص '):'');
+              var rPage=lp.pl?('ص '+lp.pl):(lp.p?lp.p.replace('p','ص '):'');
+              g('resumeSub').textContent=(rLbl?(rLbl+' · '):'')+rPage;
               g('resumeBan').onclick=function(){
-                if(isMultiVol && lp.vol>0) openVolume(lp.vol,lp.y,null);
+                if(isMultiVol && lp.vol>0) openVolume(lp.vol,lp.y,lp.p||null);
+                else if(lp.p){
+                  var el=document.getElementById(lp.p);
+                  if(el){el.scrollIntoView();setTimeout(function(){el.scrollIntoView();updatePagePill()},60)}
+                  else scrollTo(0,lp.y);
+                }
                 else scrollTo(0,lp.y);
               };
             }
