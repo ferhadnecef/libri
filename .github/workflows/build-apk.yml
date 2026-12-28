@@ -1644,7 +1644,7 @@ jobs:
                               }
                               val patchJs = "(function(){" +
                                   "var s=document.createElement('style');" +
-                                  "s.textContent='.wrap{width:100%!important}.leaf{content-visibility:auto;contain-intrinsic-size:0 320px}#favBg .drawer{width:min(540px,94vw)!important}.hit{outline:2px solid var(--ac)!important;outline-offset:3px!important;background:var(--ac-soft)!important;color:var(--fg)!important;border-radius:10px!important;padding:4px 8px!important}';" +
+                                  "s.textContent='.wrap{width:100%!important}.leaf{content-visibility:auto;contain-intrinsic-size:auto 320px}.no-cv .leaf{content-visibility:visible!important}#favBg .drawer{width:min(540px,94vw)!important}.hit{outline:2px solid var(--ac)!important;outline-offset:3px!important;background:var(--ac-soft)!important;color:var(--fg)!important;border-radius:10px!important;padding:4px 8px!important}';" +
                                   "document.head.appendChild(s);" +
                                   "if(!window.__libriSyncHooked&&window.LibriNative){" +
                                   "window.__libriSyncHooked=1;" +
@@ -4739,29 +4739,25 @@ jobs:
           var __jumpTimer=null,__jumpActive=false;
           function jumpToLeaf(el){
             if(!el)return;
-            if(__jumpTimer){clearInterval(__jumpTimer);__jumpTimer=null}
+            if(__jumpTimer){clearTimeout(__jumpTimer);__jumpTimer=null}
             __jumpActive=true;
-            var start=Date.now(), lastScrollH=0, stableCount=0;
-            function snap(){
-              if(!document.body.contains(el)){__jumpActive=false;return}
-              var rect=el.getBoundingClientRect();
-              if(Math.abs(rect.top-64)>12){
-                el.scrollIntoView({block:'start'});
-                stableCount=0;
-              }else{
-                stableCount++;
-              }
+            var area=g('readArea');
+            if(area)area.classList.add('no-cv');
+            function place(){
+              if(!document.body.contains(el))return;
+              el.scrollIntoView({block:'start'});
               updatePagePill();
-              var sh=document.documentElement.scrollHeight;
-              if(sh!==lastScrollH){lastScrollH=sh;stableCount=0;}
-              if(Date.now()-start>1200 || (stableCount>=4 && Date.now()-start>350)){
-                clearInterval(__jumpTimer);__jumpTimer=null;
-                __jumpActive=false;
-              }
             }
-            el.scrollIntoView({block:'start'});
-            updatePagePill();
-            __jumpTimer=setInterval(snap,60);
+            place();
+            requestAnimationFrame(function(){
+              place();
+              setTimeout(place,120);
+              __jumpTimer=setTimeout(function(){
+                place();
+                if(area)area.classList.remove('no-cv');
+                setTimeout(function(){place();__jumpActive=false;},60);
+              },350);
+            });
           }
 
           function currentDisplayPage(){
