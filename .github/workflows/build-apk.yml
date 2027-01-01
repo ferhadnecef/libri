@@ -2151,9 +2151,15 @@ jobs:
 
                   val pinned = getSharedPreferences("libri_pins", MODE_PRIVATE)
                       .getStringSet("pinned", emptySet()).orEmpty()
+                  val seenBooks = HashSet<Pair<String, Set<Int>>>()
                   val fs = filesDir.listFiles().orEmpty()
                       .filter { it.name.startsWith("book") && it.name.endsWith(".html") }
                       .sortedWith(compareByDescending<File> { it.name in pinned }.thenByDescending { it.lastModified() })
+                      .filter { f ->
+                          val (t, idsStr) = readBookMeta(f)
+                          val idSet = parseBookIds(idsStr).toSet()
+                          if (t.isNotEmpty() && idSet.isNotEmpty()) seenBooks.add(t to idSet) else true
+                      }
                   val existingNames = fs.map { it.name }.toSet()
                   selectedFiles.retainAll(existingNames)
                   if (selectedFiles.isEmpty()) {
@@ -5199,8 +5205,10 @@ jobs:
               }
               var reBare=/(^|[\s»›\)\]\.,،؛:\-])([\d\u0660-\u0669\u06F0-\u06F9]{1,3})(?=[\s.,،؛:?!»›\]\)\-]|$)/g;
               var reEp=/^\s*(?:[\(\[«‹\{]\s*)?([\d\u0660-\u0669\u06F0-\u06F9]{1,3})(?:\s*[\)\]»›\}])?(?:\s*[-–:.]\s*|\s+)/;
-              document.querySelectorAll('section.leaf').forEach(function(leaf,li){
-                var eps=leaf.querySelectorAll('details.grp p.ep');
+              document.querySelectorAll('section.leaf details.grp').forEach(function(grp,li){
+                var leaf=grp.closest('section.leaf');
+                if(!leaf)return;
+                var eps=grp.querySelectorAll('p.ep');
                 if(!eps.length)return;
                 var map={};
                 eps.forEach(function(ep){
