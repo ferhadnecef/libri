@@ -910,6 +910,15 @@ jobs:
                               val num = normDigits(raw)
                               if (num in noteNums) "<a class=\"mk\" href=\"#f$p-$num\">${it.value}</a>" else it.value
                           }
+                          x = Regex("(<a class=\"mk\"[^>]*>.*?</a>)|(^|[\\s»›\\)\\]\\.,،؛:])([\\d\\u0660-\\u0669\\u06F0-\\u06F9]{1,3})(?=[\\s.,،؛:?!»›\\]\\)]|$)").replace(x) {
+                              if (it.groupValues[1].isNotEmpty()) it.value
+                              else {
+                                  val pre = it.groupValues[2]
+                                  val raw = it.groupValues[3]
+                                  val num = normDigits(raw)
+                                  if (num in noteNums) "$pre<a class=\"mk\" href=\"#f$p-$num\">$raw</a>" else it.value
+                              }
+                          }
                       }
                       mt.append("<p class=\"mt\">").append(x).append("</p>")
                   }
@@ -4070,7 +4079,8 @@ jobs:
           .rub{color:var(--ac);font-weight:700;font-size:1.12em;margin:.7em 0 .35em;padding-inline-start:10px;border-inline-start:3px solid var(--ac)}
           .bayt{display:flex;gap:18px;justify-content:center;align-items:baseline;margin:.25em 0}
           @media(max-width:560px){.bayt{flex-direction:column;gap:0;align-items:center}}
-          a.mk{font-family:system-ui,sans-serif;font-size:.65em;vertical-align:super;font-weight:700;color:var(--ac);text-decoration:none;margin:0 2px}
+          a.mk{position:relative;font-family:system-ui,sans-serif;font-size:.65em;vertical-align:super;font-weight:700;color:var(--ac);text-decoration:none;margin:0 2px}
+          a.mk::after{content:"";position:absolute;inset:-.75em -.55em}
           .grp{border:1px solid var(--line);border-radius:14px;margin:12px 0 4px;background:var(--card)}
           .grp>summary{cursor:pointer;padding:8px 12px;list-style:none;font-family:system-ui,sans-serif;font-size:13px;color:var(--ac);font-weight:700}
           .grp>summary::-webkit-details-marker{display:none}
