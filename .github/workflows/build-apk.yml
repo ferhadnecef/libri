@@ -5191,6 +5191,52 @@ jobs:
             }
           }catch(e){}
 
+          try{
+            (function(){
+              function normD(s){
+                return String(s).replace(/[\u0660-\u0669]/g,function(c){return String(c.charCodeAt(0)-0x0660)})
+                  .replace(/[\u06F0-\u06F9]/g,function(c){return String(c.charCodeAt(0)-0x06F0)});
+              }
+              var reBare=/(^|[\s»›\)\]\.,،؛:])([\d\u0660-\u0669\u06F0-\u06F9]{1,3})(?=[\s.,،؛:?!»›\]\)]|$)/g;
+              document.querySelectorAll('section.leaf').forEach(function(leaf){
+                var eps=leaf.querySelectorAll('details.grp p.ep[id]');
+                if(!eps.length)return;
+                var map={};
+                eps.forEach(function(ep){
+                  var m=ep.id.match(/^(f\d+-(\d+))$/);
+                  if(m)map[m[2]]=m[1];
+                });
+                if(!Object.keys(map).length)return;
+                leaf.querySelectorAll('p.mt').forEach(function(pEl){
+                  var w=document.createTreeWalker(pEl,NodeFilter.SHOW_TEXT,null),nodes=[],n;
+                  while((n=w.nextNode())){
+                    if(n.parentElement&&n.parentElement.closest('a'))continue;
+                    if(/[\d\u0660-\u0669\u06F0-\u06F9]/.test(n.nodeValue))nodes.push(n);
+                  }
+                  nodes.forEach(function(node){
+                    var val=node.nodeValue,last=0,changed=false,frag=document.createDocumentFragment(),m;
+                    reBare.lastIndex=0;
+                    while((m=reBare.exec(val))!==null){
+                      var num=normD(m[2]),fid=map[num];
+                      if(!fid)continue;
+                      changed=true;
+                      var pre=m[1];
+                      if(m.index+pre.length>last)frag.appendChild(document.createTextNode(val.slice(last,m.index+pre.length)));
+                      var a=document.createElement('a');
+                      a.className='mk';a.href='#'+fid;a.textContent=m[2];
+                      frag.appendChild(a);
+                      last=m.index+m[0].length;
+                    }
+                    if(changed){
+                      if(last<val.length)frag.appendChild(document.createTextNode(val.slice(last)));
+                      node.parentNode.replaceChild(frag,node);
+                    }
+                  });
+                });
+              });
+            })();
+          }catch(e){}
+
           var lastFnScroll=null;
           function returnFromNote(){
             if(!lastFnScroll)return false;
